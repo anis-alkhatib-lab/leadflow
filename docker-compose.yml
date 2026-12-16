@@ -1,0 +1,71 @@
+name: leadflow
+x-backend: &backend
+  build: ./backend
+  environment:
+    DATABASE_URL: postgresql+psycopg://leadflow:${POSTGRES_PASSWORD:-leadflow-local}@db/leadflow
+    SMTP_HOST: mailpit
+    WEBHOOK_TOKEN: ${WEBHOOK_TOKEN:-leadflow-local-demo}
+    DEMO_MODE: ${DEMO_MODE:-true}
+    DEMO_SEED: ${DEMO_SEED:-true}
+  init: true
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: leadflow
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-leadflow-local}
+      POSTGRES_DB: leadflow
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "leadflow", "-d", "leadflow"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  mailpit:
+    image: axllent/mailpit:v1.30
+    ports:
+      - "127.0.0.1:8025:8025"
+    environment:
+      MP_DATABASE: /data/mailpit.db
+      MP_IGNORE_DUPLICATE_IDS: "true"
+    volumes:
+      - mail:/data
+  api:
+    <<: *backend
+    command: ["sh", "-ec", "alembic upgrade head && python -m app.demo bootstrap && exec uvicorn app.api:app --host 0.0.0.0 --port 8000"]
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  scheduler:
+    <<: *backend
+    command: ["python", "-m", "app.scheduler"]
+    restart: on-failure
+    depends_on:
+      db:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+  frontend:
+    build: ./frontend
+    environment:
+      HOSTNAME: 0.0.0.0
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  postgres:
+  mail:

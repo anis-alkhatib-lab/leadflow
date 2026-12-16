@@ -1,0 +1,11 @@
+name,email,phone,company,city,inquiry,locale
+Amal Al Harbi,amal.harbi@example.com,,Ofuq Properties,Riyadh,Interested in buying a residential unit,en
+فيصل الناصر,faisal.nasser@example.com,,السند للاستثمار,جدة,أبحث عن إيجار مكتب للفريق,ar
+Leena Al Marri,leena.marri@example.com,,Madar Consulting,Dubai,Looking to rent office space,en
+هند العتيبي,hind.otaibi@example.com,,رواسي للتجارة,الدمام,نرغب في شراء مستودع,ar
+Yousef Al Kaabi,yousef.kaabi@example.com,,Mina Properties,Abu Dhabi,Please send your service brochure,en
+مريم القحطاني,mariam.qahtani@example.com,,بيان للاستشارات,الرياض,أرغب في استئجار مكتب,ar
+Noor Al Suwaidi,noor.suwaidi@example.com,,Nasma Retail,Sharjah,Interested in a retail lease,en
+راشد المزروعي,rashid.mazrouei@example.com,,مدى للأعمال,دبي,نرغب في شراء وحدة تجارية,ar
+Duplicate Amal,AMAL.HARBI@EXAMPLE.COM,,Ofuq Properties,Riyadh,Same contact,en
+Missing contact,,,,Riyadh,No email or phone,en
