@@ -1,0 +1,684 @@
+{
+  "id": "LFDailyReportV1",
+  "name": "Daily Sales Intelligence and Reporting",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## 1 · Set reporting period\nThe schedule runs at 8 AM local time. LeadFlow determines the previous local calendar day.",
+        "width": 640,
+        "height": 500,
+        "color": 4
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -45,
+        -230
+      ],
+      "id": "7ad51256-e06e-4182-a06c-9d33a15f9264",
+      "name": "Reporting triggers"
+    },
+    {
+      "parameters": {
+        "content": "## 2 · Retrieve actual sales activity\nRead daily transitions, live pipeline state and cumulative conversion from LeadFlow.",
+        "width": 1170,
+        "height": 500,
+        "color": 5
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        605,
+        -290
+      ],
+      "id": "a6c11a6a-82d7-4e5f-af6b-252d99ae2f66",
+      "name": "Reporting metrics"
+    },
+    {
+      "parameters": {
+        "content": "## 3 · Queue management email\nPreview runs stop after loading KPIs. Delivery runs claim one HTML report per period and recipient.",
+        "width": 1520,
+        "height": 550,
+        "color": 6
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1785,
+        -290
+      ],
+      "id": "693f7022-4103-40ff-a0ed-0c58e6857fce",
+      "name": "Reporting delivery"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 8 * * *"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        -88
+      ],
+      "id": "7bff9c62-211d-413f-a64f-6a8222c64065",
+      "name": "Daily at 8 AM"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        72
+      ],
+      "id": "f414a4d0-7c70-4236-a560-f9fca59490c2",
+      "name": "Run report in editor"
+    },
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        0,
+        220
+      ],
+      "id": "eae4547f-2be2-41cf-a54e-6aa95fad26da",
+      "name": "Run from operator request"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const { day, language, preview } = $json;\nreturn { json: { day: day ?? null, language: language ?? null, preview: preview === true } };"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        64
+      ],
+      "id": "75cf022a-604c-4af7-aa68-5d3d60ef992b",
+      "name": "Read reporting options"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'http://api:8000/integrations/n8n' + ('/reports/daily' + ($('Read reporting options').first().json.day ? '?day=' + encodeURIComponent($('Read reporting options').first().json.day) : '')) }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 3500,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        672,
+        64
+      ],
+      "id": "e83b2c0e-6131-4579-ac8e-1aad4947411c",
+      "name": "Load sales metrics",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a",
+              "leftValue": "={{ ($json.statusCode ?? 503) >= 500 || [408, 429].includes($json.statusCode) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        896,
+        64
+      ],
+      "id": "c2bfe95f-8e4b-44d8-a2a6-2b3657e364a9",
+      "name": "Retry metrics request?"
+    },
+    {
+      "parameters": {
+        "amount": 2,
+        "unit": "seconds"
+      },
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1120,
+        -96
+      ],
+      "id": "c1070c54-d66d-44b2-aff3-d8332216ed63",
+      "name": "Pause before metrics request retry"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'http://api:8000/integrations/n8n' + ('/reports/daily' + ($('Read reporting options').first().json.day ? '?day=' + encodeURIComponent($('Read reporting options').first().json.day) : '')) }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 3500,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1344,
+        -96
+      ],
+      "id": "e8c83387-b238-44b5-a2af-66b87f657f2b",
+      "name": "Retry metrics request once",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a",
+              "leftValue": "={{ $json.statusCode === 200 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1584,
+        64
+      ],
+      "id": "dd577ff4-0293-4f80-acdb-bc7d139bd97b",
+      "name": "Sales metrics available?"
+    },
+    {
+      "parameters": {
+        "errorMessage": "LeadFlow sales metrics request failed"
+      },
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        1808,
+        352
+      ],
+      "id": "94c4c972-a420-4a72-a274-52721b9c526c",
+      "name": "LeadFlow sales metrics request failed"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a",
+              "leftValue": "={{ !$('Read reporting options').first().json.preview }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1808,
+        64
+      ],
+      "id": "3516a555-c7ff-43d5-a616-4493ec1de604",
+      "name": "Deliver to management?"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        2032,
+        224
+      ],
+      "id": "8bcff087-8220-4383-a088-18cb825584ac",
+      "name": "Finish with metrics preview"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'http://api:8000/integrations/n8n' + ('/reports/daily') }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ ({ day: $('Sales metrics available?').first().json.body.period.day, language: $('Read reporting options').first().json.language }) }}",
+        "options": {
+          "timeout": 3500,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2032,
+        64
+      ],
+      "id": "e14921e0-e7a7-4cae-afc6-cd99bbbb3a6e",
+      "name": "Queue localized management report",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a",
+              "leftValue": "={{ ($json.statusCode ?? 503) >= 500 || [408, 429].includes($json.statusCode) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2256,
+        64
+      ],
+      "id": "9f1dd94b-f4db-43f3-a6e6-b8c045842cc7",
+      "name": "Retry report claim?"
+    },
+    {
+      "parameters": {
+        "amount": 2,
+        "unit": "seconds"
+      },
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        2480,
+        -96
+      ],
+      "id": "75e3311d-d1b0-4e9a-ad62-ec422ae0537e",
+      "name": "Pause before report claim retry"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'http://api:8000/integrations/n8n' + ('/reports/daily') }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ ({ day: $('Sales metrics available?').first().json.body.period.day, language: $('Read reporting options').first().json.language }) }}",
+        "options": {
+          "timeout": 3500,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2704,
+        -96
+      ],
+      "id": "1c71d272-d730-4e5b-ae3a-2e350fe6961c",
+      "name": "Retry report claim once",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a",
+              "leftValue": "={{ [200, 202].includes($json.statusCode) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2944,
+        64
+      ],
+      "id": "8f38e675-2e11-4b7c-a983-84a48c9c1299",
+      "name": "Report queue decision saved?"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        3168,
+        64
+      ],
+      "id": "16b75c4b-7187-465a-aa9e-baaad382d802",
+      "name": "Record report delivery state"
+    },
+    {
+      "parameters": {
+        "errorMessage": "LeadFlow sales report request failed"
+      },
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        3168,
+        352
+      ],
+      "id": "552a3759-eeff-4e29-a113-1f71debfd55b",
+      "name": "LeadFlow sales report request failed"
+    }
+  ],
+  "connections": {
+    "Daily at 8 AM": {
+      "main": [
+        [
+          {
+            "node": "Read reporting options",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run report in editor": {
+      "main": [
+        [
+          {
+            "node": "Read reporting options",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run from operator request": {
+      "main": [
+        [
+          {
+            "node": "Read reporting options",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read reporting options": {
+      "main": [
+        [
+          {
+            "node": "Load sales metrics",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load sales metrics": {
+      "main": [
+        [
+          {
+            "node": "Retry metrics request?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Retry metrics request?": {
+      "main": [
+        [
+          {
+            "node": "Pause before metrics request retry",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sales metrics available?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pause before metrics request retry": {
+      "main": [
+        [
+          {
+            "node": "Retry metrics request once",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Retry metrics request once": {
+      "main": [
+        [
+          {
+            "node": "Sales metrics available?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sales metrics available?": {
+      "main": [
+        [
+          {
+            "node": "Deliver to management?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "LeadFlow sales metrics request failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Deliver to management?": {
+      "main": [
+        [
+          {
+            "node": "Queue localized management report",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Finish with metrics preview",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Queue localized management report": {
+      "main": [
+        [
+          {
+            "node": "Retry report claim?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Retry report claim?": {
+      "main": [
+        [
+          {
+            "node": "Pause before report claim retry",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Report queue decision saved?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pause before report claim retry": {
+      "main": [
+        [
+          {
+            "node": "Retry report claim once",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Retry report claim once": {
+      "main": [
+        [
+          {
+            "node": "Report queue decision saved?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Report queue decision saved?": {
+      "main": [
+        [
+          {
+            "node": "Record report delivery state",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "LeadFlow sales report request failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 300,
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": false,
+    "callerPolicy": "workflowsFromSameOwner"
+  }
+}

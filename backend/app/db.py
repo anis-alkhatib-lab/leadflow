@@ -1,5 +1,8 @@
 from datetime import UTC, datetime, timedelta
+from typing import Annotated, Literal
 
+from fastapi import Depends
+from pydantic import EmailStr, Field
 from pydantic_settings import BaseSettings
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
@@ -13,6 +16,15 @@ class Settings(BaseSettings):
     webhook_token: str = "leadflow-local-demo"
     demo_mode: bool = True
     demo_seed: bool = False
+    automation_token: str = ""
+    reminder_owner: Literal["leadflow", "n8n"] = "leadflow"
+    reminder_minutes: Annotated[int, Field(ge=1, le=129600)] = 1440
+    report_timezone: str = "Asia/Damascus"
+    report_language: Literal["en", "ar"] = "en"
+    report_recipient: EmailStr = "management@example.com"
+    n8n_internal_url: str = ""
+    n8n_editor_url: str = ""
+    n8n_status_key: str = ""
 
 
 settings = Settings()
@@ -24,6 +36,14 @@ engine = create_engine(
     },
 )
 SessionLocal = sessionmaker(engine, expire_on_commit=False)
+
+
+def database():
+    with SessionLocal() as db:
+        yield db
+
+
+Db = Annotated[Session, Depends(database)]
 
 
 class Base(DeclarativeBase):

@@ -1,0 +1,664 @@
+{
+  "id": "LFIntakeV1",
+  "name": "Lead Intake and CRM Automation",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## 1 · Accept and normalize\nAuthenticate the source before reading the inquiry. Map partner fields to the LeadFlow contract.",
+        "width": 680,
+        "height": 390,
+        "color": 4
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -210
+      ],
+      "id": "a860104a-7957-495e-a0ae-50c35ec4250f",
+      "name": "Intake instructions"
+    },
+    {
+      "parameters": {
+        "content": "## 2 · Integrate with LeadFlow\nThe event ID is the retry key. LeadFlow validates contacts, checks duplicates, assigns owners and queues email.",
+        "width": 1090,
+        "height": 470,
+        "color": 5
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        650,
+        -290
+      ],
+      "id": "378ce334-2e51-4452-ac2f-355628ca9891",
+      "name": "CRM instructions"
+    },
+    {
+      "parameters": {
+        "content": "## 3 · Deliver the result\nAn assignment email can be pending at response time. Duplicate events create no extra notifications.",
+        "width": 1150,
+        "height": 585,
+        "color": 6
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1750,
+        -315
+      ],
+      "id": "2c6cd39d-1761-4b1e-a608-820f6d89ab11",
+      "name": "Response instructions"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "leadflow/intake",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "c5e24674-4529-4c65-a839-f7dbe0dda983",
+      "name": "Receive authenticated inquiry",
+      "webhookId": "c5e24674-4529-4c65-a839-f7dbe0dda983"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const input = $json.body ?? {};\nconst text = (value) => typeof value === 'string' ? value.trim() : '';\nconst name = text(input.name);\nconst budget = typeof input.budget === 'number' && Number.isFinite(input.budget)\n  ? ('Budget: ' + input.budget + ' ' + text(input.currency).toUpperCase()).trim() : '';\nconst payload = {\n  name, event_id: text(input.event_id), email: typeof input.email === 'string' ? text(input.email) : input.email ?? null,\n  phone: typeof input.phone === 'string' ? text(input.phone) : input.phone ?? null,\n  city: text(input.city), company: text(input.company),\n  inquiry: [text(input.message ?? input.inquiry), text(input.interest), budget,\n    text(input.source) && ('Acquisition: ' + text(input.source))].filter(Boolean).join('\\n'),\n  locale: input.locale ?? (/\\p{Script=Arabic}/u.test(name + text(input.message ?? input.inquiry)) ? 'ar' : 'en'),\n};\nreturn { json: { payload, hasRequiredFields: Boolean(payload.event_id && name && (payload.email || payload.phone)) } };"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ],
+      "id": "b40b4aa0-0009-4eea-a44f-d810b1b4cfe3",
+      "name": "Normalize partner fields"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a",
+              "leftValue": "={{ $json.hasRequiredFields }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        448,
+        0
+      ],
+      "id": "af6f7ff7-6dbb-4ae5-af13-52c76f79e149",
+      "name": "Required fields present?"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ ({ outcome: 'invalid', detail: 'event_id, name and email or phone are required' }) }}",
+        "options": {
+          "responseCode": 422
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        672,
+        248
+      ],
+      "id": "90e5ae76-142b-495d-a953-d837dbc91330",
+      "name": "Reject incomplete inquiry"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'http://api:8000/integrations/n8n' + ('/intake') }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $('Normalize partner fields').first().json.payload }}",
+        "options": {
+          "timeout": 3500,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        672,
+        0
+      ],
+      "id": "27dd4a65-201d-4313-aafd-4e69e90fcafc",
+      "name": "Submit inquiry to LeadFlow",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a",
+              "leftValue": "={{ ($json.statusCode ?? 503) >= 500 || [408, 429].includes($json.statusCode) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        896,
+        0
+      ],
+      "id": "28a1b3cb-9a08-4c9c-ad03-15af87756b53",
+      "name": "Retry intake?"
+    },
+    {
+      "parameters": {
+        "amount": 2,
+        "unit": "seconds"
+      },
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1120,
+        -160
+      ],
+      "id": "a1ed8ecb-5c28-41d9-a6f1-2864dbb3bf6a",
+      "name": "Pause before intake retry"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'http://api:8000/integrations/n8n' + ('/intake') }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $('Normalize partner fields').first().json.payload }}",
+        "options": {
+          "timeout": 3500,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1344,
+        -160
+      ],
+      "id": "75b9fa91-6a52-465e-ab99-2701cd6b90e0",
+      "name": "Retry intake once",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a",
+              "leftValue": "={{ [200, 201, 409, 422].includes($json.statusCode) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1584,
+        0
+      ],
+      "id": "00fe00cd-876d-4c23-ac4c-edce39eaf858",
+      "name": "LeadFlow returned a business result?"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a",
+              "leftValue": "={{ $json.statusCode === 422 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1808,
+        0
+      ],
+      "id": "6fd46ef7-353f-43ce-a655-0274006f6b28",
+      "name": "Contact validation failed?"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ ({ outcome: 'invalid', detail: $json.body.detail }) }}",
+        "options": {
+          "responseCode": 422
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        2032,
+        -176
+      ],
+      "id": "bbf7da13-08d8-48a7-acd8-72df14ed9262",
+      "name": "Reject invalid contact"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a",
+              "leftValue": "={{ $json.statusCode === 201 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2032,
+        0
+      ],
+      "id": "401c447a-9aeb-40c1-a971-298dc59abe2e",
+      "name": "New lead created?"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json.body }}",
+        "options": {
+          "responseCode": "={{ $json.statusCode }}"
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        2256,
+        148
+      ],
+      "id": "db6823aa-f44e-4af8-a446-b233666c792e",
+      "name": "Return replay, match or conflict"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a",
+              "leftValue": "={{ $json.body.assignment.status === 'assigned' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2256,
+        0
+      ],
+      "id": "600ce48a-9835-4072-a2b7-5ad12e080a72",
+      "name": "Owner assigned?"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json.body }}",
+        "options": {
+          "responseCode": 201
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        2480,
+        -160
+      ],
+      "id": "de8295da-2e9e-4ace-af5c-54f218150fac",
+      "name": "Return assigned lead and email status"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json.body }}",
+        "options": {
+          "responseCode": 201
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        2480,
+        0
+      ],
+      "id": "ba26c292-f6c4-4287-abb6-6cda507f86ef",
+      "name": "Return lead in assignment queue"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ (($json.statusCode ?? 503) >= 500 || [408, 429].includes($json.statusCode))\n  ? ({ outcome: 'unavailable', retryable: true, detail: 'Retry using the same event_id' })\n  : ({ outcome: 'integration_error', retryable: false, detail: 'Contact the integration operator' }) }}",
+        "options": {
+          "responseCode": "={{ (($json.statusCode ?? 503) >= 500 || [408, 429].includes($json.statusCode)) ? 503 : 502 }}"
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        1808,
+        336
+      ],
+      "id": "e049d62a-8e9e-40c3-abf1-53b7e0c6d874",
+      "name": "Return integration failure"
+    },
+    {
+      "parameters": {
+        "errorMessage": "LeadFlow intake request failed"
+      },
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        2032,
+        336
+      ],
+      "id": "0c354a77-14a5-4375-a67c-627489594231",
+      "name": "LeadFlow intake request failed"
+    }
+  ],
+  "connections": {
+    "Receive authenticated inquiry": {
+      "main": [
+        [
+          {
+            "node": "Normalize partner fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize partner fields": {
+      "main": [
+        [
+          {
+            "node": "Required fields present?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Required fields present?": {
+      "main": [
+        [
+          {
+            "node": "Submit inquiry to LeadFlow",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject incomplete inquiry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Submit inquiry to LeadFlow": {
+      "main": [
+        [
+          {
+            "node": "Retry intake?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Retry intake?": {
+      "main": [
+        [
+          {
+            "node": "Pause before intake retry",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "LeadFlow returned a business result?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pause before intake retry": {
+      "main": [
+        [
+          {
+            "node": "Retry intake once",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Retry intake once": {
+      "main": [
+        [
+          {
+            "node": "LeadFlow returned a business result?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LeadFlow returned a business result?": {
+      "main": [
+        [
+          {
+            "node": "Contact validation failed?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return integration failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Return integration failure": {
+      "main": [
+        [
+          {
+            "node": "LeadFlow intake request failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Contact validation failed?": {
+      "main": [
+        [
+          {
+            "node": "Reject invalid contact",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "New lead created?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "New lead created?": {
+      "main": [
+        [
+          {
+            "node": "Owner assigned?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return replay, match or conflict",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Owner assigned?": {
+      "main": [
+        [
+          {
+            "node": "Return assigned lead and email status",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return lead in assignment queue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 300,
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false
+  }
+}

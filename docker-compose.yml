@@ -12,6 +12,7 @@ x-backend: &backend
 services:
   db:
     image: postgres:17-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_USER: leadflow
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-leadflow-local}
@@ -25,6 +26,7 @@ services:
       retries: 20
   mailpit:
     image: axllent/mailpit:v1.30
+    restart: unless-stopped
     ports:
       - "127.0.0.1:8025:8025"
     environment:
@@ -34,6 +36,7 @@ services:
       - mail:/data
   api:
     <<: *backend
+    restart: unless-stopped
     command: ["sh", "-ec", "alembic upgrade head && python -m app.demo bootstrap && exec uvicorn app.api:app --host 0.0.0.0 --port 8000"]
     depends_on:
       db:
@@ -58,6 +61,7 @@ services:
         condition: service_started
   frontend:
     build: ./frontend
+    restart: unless-stopped
     environment:
       HOSTNAME: 0.0.0.0
     ports:
@@ -66,6 +70,46 @@ services:
       api:
         condition: service_healthy
 
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:2.49.9
+    profiles: [automation]
+    init: true
+    restart: unless-stopped
+    networks: [automation]
+    ports:
+      - "127.0.0.1:${N8N_HOST_PORT:-5678}:5678"
+    environment:
+      N8N_HOST: localhost
+      N8N_PORT: 5678
+      N8N_PROTOCOL: http
+      N8N_EDITOR_BASE_URL: http://localhost:${N8N_HOST_PORT:-5678}
+      WEBHOOK_URL: http://localhost:${N8N_HOST_PORT:-5678}/
+      N8N_SECURE_COOKIE: "false"
+      GENERIC_TIMEZONE: ${AUTOMATION_TIMEZONE:-Asia/Damascus}
+      TZ: ${AUTOMATION_TIMEZONE:-Asia/Damascus}
+      N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS: "true"
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_VERSION_NOTIFICATIONS_ENABLED: "false"
+      N8N_TEMPLATES_ENABLED: "false"
+      N8N_COMMUNITY_PACKAGES_ENABLED: "false"
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "true"
+      EXECUTIONS_DATA_SAVE_ON_PROGRESS: "false"
+      EXECUTIONS_DATA_MAX_AGE: 168
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:-}
+      LEADFLOW_REMINDER_CRON: ${AUTOMATION_REMINDER_CRON:-*/15 * * * *}
+    volumes:
+      - n8n:/home/node/.n8n
+      - ./n8n:/opt/leadflow-n8n:ro
+    depends_on:
+      api:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+
 volumes:
   postgres:
   mail:
+  n8n:
+
+networks:
+  automation:

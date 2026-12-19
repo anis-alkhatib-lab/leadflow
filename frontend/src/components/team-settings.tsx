@@ -8,7 +8,7 @@ import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { useApi, write } from "@/lib/api";
-import type { Agent, AutomationSettings } from "@/lib/types";
+import type { Agent, AutomationSettings, N8nStatus } from "@/lib/types";
 import { Avatar, Badge, Empty, ErrorState, Loading, Modal, PageHeader, Stamp, useToast } from "./common";
 import { contactEmail, Field } from "./lead-form";
 import { Button } from "./ui/button";
@@ -131,11 +131,44 @@ function SettingsForm({ data }: { data: AutomationSettings }) {
   </div>;
 }
 
+function WorkflowStatus() {
+  const t = useTranslations("n8nStatus");
+  const result = useApi<N8nStatus>("/settings/n8n");
+  const data = result.data;
+  return <section className="panel">
+    <header className="section-heading">
+      <div><h2>{t("title")}</h2><p>{t(data?.available ? "available" : result.isPending ? "loading" : "unavailable")}</p></div>
+      {data?.editor_url && <Button asChild size="small" variant="outline">
+        <a href={data.editor_url} target="_blank" rel="noreferrer">{t("openEditor")}</a>
+      </Button>}
+    </header>
+    {data && <div className="panel-body pt-0 stack">
+      <p>{t(data.reminder_owner === "n8n" ? "n8nOwner" : "leadflowOwner")}</p>
+      <div className="rule-list">{data.workflows.map(({ key, enabled, recent }) => <div key={key} className="rule-row">
+        <div>
+          <h3>{t(`${key}.name`)}</h3><p>{t(`${key}.description`)}</p>
+          <p>{t("recent")} · {recent === null
+            ? t("historyUnavailable") : recent.length === 0 ? t("noRuns") : null}</p>
+          {Boolean(recent?.length) && <ul>
+            {recent?.map(({ status, started_at, stopped_at }, index) => <li key={`${started_at}-${index}`}>
+              <Stamp value={stopped_at ?? started_at} time /> · {t(`run.${["success", "error", "running", "waiting", "canceled", "crashed"].includes(status ?? "") ? status : "unknown"}`)}
+            </li>)}
+          </ul>}
+        </div>
+        <span className="badge">{t(enabled === null ? "unknown" : enabled ? "enabled" : "disabled")}</span>
+      </div>)}</div>
+    </div>}
+  </section>;
+}
+
 export function Automation() {
   const t = useTranslations();
   const result = useApi<AutomationSettings>("/settings");
   return <>
     <PageHeader title={t("automation")} description={t("automationText")} />
-    {result.isPending ? <Loading /> : result.isError ? <ErrorState error={result.error} retry={() => void result.refetch()} /> : <SettingsForm data={result.data} />}
+    <div className="stack">
+      {result.isPending ? <Loading /> : result.isError ? <ErrorState error={result.error} retry={() => void result.refetch()} /> : <SettingsForm data={result.data} />}
+      <WorkflowStatus />
+    </div>
   </>;
 }

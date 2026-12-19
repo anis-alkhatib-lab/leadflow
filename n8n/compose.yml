@@ -1,0 +1,19 @@
+services:
+  api:
+    networks: [default, automation]
+    environment:
+      AUTOMATION_TOKEN: ${AUTOMATION_TOKEN:-}
+      REMINDER_OWNER: n8n
+      REMINDER_MINUTES: ${AUTOMATION_REMINDER_MINUTES:-1440}
+      REPORT_TIMEZONE: ${AUTOMATION_TIMEZONE:-Asia/Damascus}
+      REPORT_LANGUAGE: ${AUTOMATION_REPORT_LANGUAGE:-en}
+      REPORT_RECIPIENT: ${AUTOMATION_REPORT_RECIPIENT:-management@example.com}
+      N8N_INTERNAL_URL: http://n8n:5678
+      N8N_EDITOR_URL: http://localhost:${N8N_HOST_PORT:-5678}
+      N8N_STATUS_KEY: ${N8N_STATUS_KEY:-}
+  scheduler:
+    environment:
+      REMINDER_OWNER: n8n
+      REMINDER_MINUTES: ${AUTOMATION_REMINDER_MINUTES:-1440}
+  mailpit:
+    networks: [default, automation]

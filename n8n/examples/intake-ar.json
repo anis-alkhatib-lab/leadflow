@@ -1,0 +1,12 @@
+{
+  "event_id": "lead-demo-002",
+  "name": "ريم خالد",
+  "email": "reem.demo@example.com",
+  "phone": "+٩٧١ ٥٠ ٠٠٠ ٠٠٠٢",
+  "source": "الموقع الإلكتروني",
+  "interest": "شراء شقة",
+  "budget": 600000,
+  "currency": "AED",
+  "message": "أرغب في شراء شقة بالقرب من محطة المترو",
+  "locale": "ar"
+}

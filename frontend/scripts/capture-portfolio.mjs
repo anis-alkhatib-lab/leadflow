@@ -21,7 +21,7 @@ async function open(page, path) {
 async function captureScreens(browser) {
   await mkdir(screenshotDir, { recursive: true });
   for (const screen of [
-    { path: "/en", file: "overview-en", size: { width: 1440, height: 1100 }, locale: "en-US" },
+    { path: "/en", file: "overview-en", size: viewport, locale: "en-US" },
     { path: "/ar/pipeline", file: "pipeline-ar", size: viewport, locale: "ar-SA" },
     { path: "/ar", file: "mobile-ar", size: { width: 390, height: 844 }, locale: "ar-SA" },
     { path: "/en", file: "mobile-en", size: { width: 390, height: 844 }, locale: "en-US" },

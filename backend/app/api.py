@@ -10,7 +10,9 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from app.db import SessionLocal, clock, settings, workspace_lock
+from app.automation import operator_router
+from app.automation import router as automation_router
+from app.db import Db, clock, settings, workspace_lock
 from app.imports import import_csv, validation_errors
 from app.leads import Filters, activity, assign, categorize, ingest, lead_view, list_leads, matches
 from app.models import Activity, Agent, DeliveryAttempt, Lead, Notification, SourceEvent, Workspace
@@ -30,14 +32,8 @@ from app.schemas import (
 )
 
 app = FastAPI(title="LeadFlow", version="1.0.0")
-
-
-def database():
-    with SessionLocal() as db:
-        yield db
-
-
-Db = Annotated[Session, Depends(database)]
+app.include_router(automation_router)
+app.include_router(operator_router)
 
 
 @app.exception_handler(RequestValidationError)
@@ -202,16 +198,26 @@ def webhook(
 
 @app.get("/conflicts")
 def conflicts(db: Db):
-    return list(
-        db.scalars(
-            select(SourceEvent)
+    return [
+        dict(row)
+        for row in db.execute(
+            select(
+                SourceEvent.id,
+                SourceEvent.source,
+                SourceEvent.external_id,
+                SourceEvent.lead_id,
+                SourceEvent.outcome,
+                SourceEvent.conflict_ids,
+                SourceEvent.resolved_at,
+                SourceEvent.created_at,
+            )
             .where(
                 SourceEvent.outcome == "conflict",
                 SourceEvent.resolved_at.is_(None),
             )
             .order_by(SourceEvent.id.desc())
-        )
-    )
+        ).mappings()
+    ]
 
 
 @app.post("/conflicts/{identifier}/resolve")

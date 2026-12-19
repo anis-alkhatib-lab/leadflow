@@ -1,0 +1,75 @@
+{
+  "id": "LFErrorsV1",
+  "name": "LeadFlow Technical Failure Alerts",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Technical failure alerts\nEmail an execution reference and workflow name to Mailpit. Customer fields and error payloads stay out of the message.",
+        "width": 670,
+        "height": 332,
+        "color": 3
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -177
+      ],
+      "id": "9c7ca9ac-e64f-405e-ae16-659d4a5bff44",
+      "name": "Technical alert instructions"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "561dc4df-97dc-4602-a9cd-31a4c5b959dc",
+      "name": "Catch workflow failure"
+    },
+    {
+      "parameters": {
+        "fromEmail": "automation@example.com",
+        "toEmail": "operations@example.com",
+        "subject": "={{ 'LeadFlow automation failure · ' + ($json.workflow?.name ?? 'Unknown workflow') }}",
+        "emailFormat": "text",
+        "text": "={{ 'Workflow: ' + ($json.workflow?.name ?? 'unknown') + '\\nExecution ID: ' + ($json.execution?.id ?? 'unavailable') + '\\nOpen the n8n editor for recovery.' }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        256,
+        0
+      ],
+      "id": "98831b2e-0157-4033-accc-76ff8eefe61a",
+      "name": "Send technical alert to Mailpit"
+    }
+  ],
+  "connections": {
+    "Catch workflow failure": {
+      "main": [
+        [
+          {
+            "node": "Send technical alert to Mailpit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 300,
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false
+  }
+}

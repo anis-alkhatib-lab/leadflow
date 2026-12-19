@@ -1,0 +1,809 @@
+{
+  "id": "LFFollowupV1",
+  "name": "Automated Lead Follow-up and Escalation",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## 1 · Start a reminder run\nUse the 15-minute schedule, the editor, or an authenticated request through Operator Controls.",
+        "width": 700,
+        "height": 535,
+        "color": 4
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -45,
+        -228
+      ],
+      "id": "d3a40e14-89ea-4833-a19d-ce384ec8b11a",
+      "name": "Follow-up triggers"
+    },
+    {
+      "parameters": {
+        "content": "## 2 · Review the due queue\nLeadFlow returns eligible New leads by cursor. Explicitly scheduled follow-ups stay in LeadFlow.",
+        "width": 1180,
+        "height": 480,
+        "color": 5
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        670,
+        -290
+      ],
+      "id": "5cb4bca8-679e-42a3-ac69-f74e47ad2b92",
+      "name": "Follow-up candidates"
+    },
+    {
+      "parameters": {
+        "content": "## 3 · Route owner reminders\nUnassigned leads stay visible for triage. LeadFlow rechecks and claims each reminder under its workspace lock.",
+        "width": 1620,
+        "height": 620,
+        "color": 6
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1865,
+        -290
+      ],
+      "id": "af704dc2-d976-4099-ae8d-6dd3d232bd95",
+      "name": "Follow-up dispatch"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "*/15 * * * *"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        -88
+      ],
+      "id": "c51fbe2f-5137-4a0c-a3b1-9c0279a5252a",
+      "name": "Every 15 minutes"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        72
+      ],
+      "id": "12f512f4-27b8-43ad-a3c1-7bbfc105853c",
+      "name": "Run follow-up in editor"
+    },
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        0,
+        220
+      ],
+      "id": "7b93a82c-0d40-4ba8-a13b-458a33d00ec3",
+      "name": "Run from operator request"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "start",
+              "name": "after",
+              "value": 0,
+              "type": "number"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        224,
+        64
+      ],
+      "id": "f08e212d-bc2c-4c64-a3a0-81e0c53710db",
+      "name": "Start at first candidate page"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'http://api:8000/integrations/n8n' + ('/reminders?limit=50') }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 3500,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          },
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "qs",
+                    "name": "after",
+                    "value": "={{ $response.body?.next_after ?? 0 }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ $response.statusCode >= 400 || !$response.body.next_after }}",
+              "requestInterval": 100
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        704,
+        64
+      ],
+      "id": "58e3dc7f-ac44-4a6e-aac8-0a339aeae6e6",
+      "name": "Fetch eligible reminder pages",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a",
+              "leftValue": "={{ ($json.statusCode ?? 503) >= 500 || [408, 429].includes($json.statusCode) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        928,
+        64
+      ],
+      "id": "ffefdc5d-377c-4e32-a235-f76f927bcf91",
+      "name": "Retry candidate scan?"
+    },
+    {
+      "parameters": {
+        "amount": 2,
+        "unit": "seconds"
+      },
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1152,
+        -96
+      ],
+      "id": "0a017cd0-b141-4af3-aed2-43d5bab2c0e9",
+      "name": "Pause before candidate scan retry"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'http://api:8000/integrations/n8n' + ('/reminders?limit=50') }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 3500,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          },
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "qs",
+                    "name": "after",
+                    "value": "={{ $response.body?.next_after ?? 0 }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ $response.statusCode >= 400 || !$response.body.next_after }}",
+              "requestInterval": 100
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1376,
+        -96
+      ],
+      "id": "c24fb620-67dd-43f9-a595-5f39ea9329f7",
+      "name": "Retry candidate scan once",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a",
+              "leftValue": "={{ $json.statusCode === 200 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1616,
+        64
+      ],
+      "id": "16feaa70-57ac-4924-a4e2-c5d836ee3aea",
+      "name": "Candidate page available?"
+    },
+    {
+      "parameters": {
+        "errorMessage": "LeadFlow reminder scan failed"
+      },
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        1840,
+        360
+      ],
+      "id": "9817fb8b-30a6-4aee-ac8f-602ea174f08c",
+      "name": "LeadFlow reminder scan failed"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a",
+              "leftValue": "={{ Boolean($json.body.items.length) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1840,
+        64
+      ],
+      "id": "f0b25faf-ca5b-45c4-a3cb-850c7d4798dc",
+      "name": "Page contains due leads?"
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "body.items",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        2064,
+        64
+      ],
+      "id": "3a502b48-65ca-4783-a60f-d8e1dcc90761",
+      "name": "Process each due lead"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        2064,
+        240
+      ],
+      "id": "8a6ab0a0-f234-4665-a51b-f0ab887216d8",
+      "name": "No follow-up due"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a",
+              "leftValue": "={{ Boolean(($json['body.items'] ?? $json).assigned) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2288,
+        64
+      ],
+      "id": "270808e4-e1a0-4cbd-a595-362f924ea6dc",
+      "name": "Lead has an owner?"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        2512,
+        240
+      ],
+      "id": "1b1d24b2-69e4-41b6-a283-d9a3ea47e70b",
+      "name": "Leave unassigned lead in triage queue"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'http://api:8000/integrations/n8n' + ('/reminders/' + ( $('Lead has an owner?').item.json['body.items'] ?? $('Lead has an owner?').item.json).id) }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 3500,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2512,
+        64
+      ],
+      "id": "f017e239-4e26-44a1-a97a-9952f247933f",
+      "name": "Queue reminder in LeadFlow",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a",
+              "leftValue": "={{ ($json.statusCode ?? 503) >= 500 || [408, 429].includes($json.statusCode) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2736,
+        64
+      ],
+      "id": "790ca504-6407-4723-a28e-7e60772fd847",
+      "name": "Retry reminder claim?"
+    },
+    {
+      "parameters": {
+        "amount": 2,
+        "unit": "seconds"
+      },
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        2960,
+        -96
+      ],
+      "id": "e9ef6902-f632-4728-ade2-dbc674b8f3b0",
+      "name": "Pause before reminder claim retry"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'http://api:8000/integrations/n8n' + ('/reminders/' + ( $('Lead has an owner?').item.json['body.items'] ?? $('Lead has an owner?').item.json).id) }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 3500,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3184,
+        -96
+      ],
+      "id": "0b6b8a7b-eabd-42e6-aeb1-6714951a2d6f",
+      "name": "Retry reminder claim once",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a",
+              "leftValue": "={{ $json.statusCode === 200 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3424,
+        64
+      ],
+      "id": "34cd73d4-5dd2-4abb-a54d-8efbbfd51714",
+      "name": "Reminder decision saved?"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        3648,
+        64
+      ],
+      "id": "962e7ef8-d4ae-43f6-a70f-44e60d533c12",
+      "name": "Record reminder decisions"
+    },
+    {
+      "parameters": {
+        "errorMessage": "LeadFlow reminder queue request failed"
+      },
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        3648,
+        240
+      ],
+      "id": "daedf274-c00e-4603-a545-4158ab631abc",
+      "name": "LeadFlow reminder queue request failed"
+    }
+  ],
+  "connections": {
+    "Every 15 minutes": {
+      "main": [
+        [
+          {
+            "node": "Start at first candidate page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run follow-up in editor": {
+      "main": [
+        [
+          {
+            "node": "Start at first candidate page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run from operator request": {
+      "main": [
+        [
+          {
+            "node": "Start at first candidate page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start at first candidate page": {
+      "main": [
+        [
+          {
+            "node": "Fetch eligible reminder pages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch eligible reminder pages": {
+      "main": [
+        [
+          {
+            "node": "Retry candidate scan?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Retry candidate scan?": {
+      "main": [
+        [
+          {
+            "node": "Pause before candidate scan retry",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Candidate page available?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pause before candidate scan retry": {
+      "main": [
+        [
+          {
+            "node": "Retry candidate scan once",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Retry candidate scan once": {
+      "main": [
+        [
+          {
+            "node": "Candidate page available?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Candidate page available?": {
+      "main": [
+        [
+          {
+            "node": "Page contains due leads?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "LeadFlow reminder scan failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Page contains due leads?": {
+      "main": [
+        [
+          {
+            "node": "Process each due lead",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "No follow-up due",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Process each due lead": {
+      "main": [
+        [
+          {
+            "node": "Lead has an owner?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lead has an owner?": {
+      "main": [
+        [
+          {
+            "node": "Queue reminder in LeadFlow",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Leave unassigned lead in triage queue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Queue reminder in LeadFlow": {
+      "main": [
+        [
+          {
+            "node": "Retry reminder claim?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Retry reminder claim?": {
+      "main": [
+        [
+          {
+            "node": "Pause before reminder claim retry",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reminder decision saved?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pause before reminder claim retry": {
+      "main": [
+        [
+          {
+            "node": "Retry reminder claim once",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Retry reminder claim once": {
+      "main": [
+        [
+          {
+            "node": "Reminder decision saved?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reminder decision saved?": {
+      "main": [
+        [
+          {
+            "node": "Record reminder decisions",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "LeadFlow reminder queue request failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 300,
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": false,
+    "callerPolicy": "workflowsFromSameOwner"
+  }
+}

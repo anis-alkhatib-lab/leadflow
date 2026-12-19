@@ -14,6 +14,7 @@ from app.models import (
     DeliveryAttempt,
     Lead,
     Notification,
+    SalesReport,
     SourceEvent,
     Workspace,
 )
@@ -188,7 +189,15 @@ def main():
             db.add(state)
             db.flush()
         if args.command == "reset":
-            for table in (DeliveryAttempt, Notification, Activity, SourceEvent, Lead, Agent):
+            for table in (
+                SalesReport,
+                DeliveryAttempt,
+                Notification,
+                Activity,
+                SourceEvent,
+                Lead,
+                Agent,
+            ):
                 db.execute(delete(table))
             state.rules = RULES
             state.last_agent_id = None

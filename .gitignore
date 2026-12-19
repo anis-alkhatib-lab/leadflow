@@ -69,10 +69,23 @@ Thumbs.db
 *.log
 *.tmp
 *.bak
-*.sqlite
-*.sqlite3
-*.db
-/uploads/
 /exports/
 /volumes/
 /.cache/
+
+# Automation runtime and exported instance data
+.automation-local/
+.automation.env
+.n8n/
+n8n/exports/
+n8n/credentials/
+n8n/executions/
+mailpit-data/
+pgdata/
+uploads/
+backups/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite*
+*.dump

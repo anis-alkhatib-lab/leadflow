@@ -1,9 +1,10 @@
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy import (
     JSON,
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     Integer,
@@ -74,6 +75,7 @@ class SourceEvent(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     source: Mapped[str] = mapped_column(String(12))
     external_id: Mapped[str | None] = mapped_column(String(160))
+    request_fingerprint: Mapped[str | None] = mapped_column(String(64))
     lead_id: Mapped[int | None] = mapped_column(ForeignKey("leads.id"), index=True)
     outcome: Mapped[str] = mapped_column(String(12))
     conflict_ids: Mapped[list[int]] = mapped_column(JSON, default=list)
@@ -120,3 +122,25 @@ class DeliveryAttempt(Base):
     status: Mapped[str] = mapped_column(String(12))
     error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class SalesReport(Base):
+    __tablename__ = "sales_reports"
+    __table_args__ = (
+        UniqueConstraint("period_start", "period_end", "recipient", name="sales_report_once"),
+        CheckConstraint("status IN ('pending','sent','failed')", name="sales_report_status"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    period_start: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    period_end: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    local_day: Mapped[date] = mapped_column(Date)
+    recipient: Mapped[str] = mapped_column(String(254))
+    subject: Mapped[str] = mapped_column(String(256))
+    body: Mapped[str] = mapped_column(Text)
+    metrics: Mapped[dict] = mapped_column(JSON)
+    status: Mapped[str] = mapped_column(String(12), default="pending", index=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    last_error: Mapped[str | None] = mapped_column(String(80))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

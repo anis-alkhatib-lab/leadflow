@@ -78,7 +78,15 @@ class IntakeResult:
     replayed: bool = False
 
 
-def ingest(db: Session, data: LeadInput, source: str, event_id: str | None = None) -> IntakeResult:
+def ingest(
+    db: Session,
+    data: LeadInput,
+    source: str,
+    event_id: str | None = None,
+    *,
+    enrich_duplicates=True,
+    request_fingerprint: str | None = None,
+) -> IntakeResult:
     workspace_lock(db)
     if event_id is not None:
         stored = db.scalar(
@@ -88,6 +96,11 @@ def ingest(db: Session, data: LeadInput, source: str, event_id: str | None = Non
             )
         )
         if stored:
+            if request_fingerprint and stored.request_fingerprint not in (
+                None,
+                request_fingerprint,
+            ):
+                return IntakeResult("event_id_conflict", None, [])
             return IntakeResult(stored.outcome, stored.lead_id, stored.conflict_ids, True)
 
     now = clock(db)
@@ -97,13 +110,6 @@ def ingest(db: Session, data: LeadInput, source: str, event_id: str | None = Non
         outcome, lead_id = "conflict", None
     elif found:
         outcome, lead_id = "duplicate", found[0]
-        lead = db.get_one(Lead, lead_id)
-        if lead.email is None and data.email:
-            lead.email = data.email
-            activity(db, lead, "edited", now)
-        elif lead.phone is None and data.phone:
-            lead.phone = data.phone
-            activity(db, lead, "edited", now)
     else:
         fields = data.model_dump(exclude={"event_id"})
         lead = Lead(
@@ -118,10 +124,19 @@ def ingest(db: Session, data: LeadInput, source: str, event_id: str | None = Non
         activity(db, lead, "created", now)
         assign(db, lead, now)
         outcome, lead_id = "created", lead.id
+    if outcome == "duplicate" and enrich_duplicates:
+        lead = db.get_one(Lead, lead_id)
+        if lead.email is None and data.email:
+            lead.email = data.email
+            activity(db, lead, "edited", now)
+        elif lead.phone is None and data.phone:
+            lead.phone = data.phone
+            activity(db, lead, "edited", now)
     db.add(
         SourceEvent(
             source=source,
             external_id=event_id,
+            request_fingerprint=request_fingerprint,
             lead_id=lead_id,
             outcome=outcome,
             conflict_ids=conflicts,

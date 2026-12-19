@@ -23,7 +23,7 @@ def client(migrated):
     with SessionLocal.begin() as db:
         db.execute(
             text(
-                "TRUNCATE delivery_attempts, notifications, activities, source_events, "
+                "TRUNCATE sales_reports, delivery_attempts, notifications, activities, source_events, "
                 "leads, agents, workspace RESTART IDENTITY CASCADE"
             )
         )

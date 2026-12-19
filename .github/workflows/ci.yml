@@ -14,6 +14,8 @@ jobs:
     timeout-minutes: 20
     env:
       CI: "true"
+      COMPOSE_PROJECT_NAME: leadflow-automation-ci
+      LEADFLOW_COMPOSE_PROJECT: leadflow-automation-ci
       NEXT_TELEMETRY_DISABLED: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -31,6 +33,11 @@ jobs:
           npm run typecheck
           npm run lint
           npx playwright install --with-deps chromium
+      - name: Check sanitized workflow templates
+        run: |
+          node n8n/tests/workflows.mjs
+          node n8n/scripts/workflows.mjs
+          git diff --exit-code -- n8n/workflows
       - name: Build and start the Compose stack
         run: |
           docker compose config --quiet
@@ -45,9 +52,28 @@ jobs:
       - name: Verify the workspace in Chromium
         working-directory: frontend
         run: npm run test:e2e
+      - name: Import and test workflows in n8n
+        run: |
+          docker compose stop scheduler
+          docker compose exec -T api python -m app.demo reset --clear-mail
+          node n8n/scripts/manage.mjs init
+          node n8n/scripts/manage.mjs start
+          node n8n/tests/setup-owner.mjs
+          node n8n/scripts/manage.mjs setup
+          node n8n/scripts/manage.mjs start
+          node n8n/scripts/manage.mjs test --infrastructure
       - name: Service logs on failure
         if: failure()
-        run: docker compose logs --no-color --tail 100
+        run: |
+          docker compose logs --no-color --tail 100
+          if test -f .automation.env; then
+            docker compose --env-file .automation.env -f docker-compose.yml -f n8n/compose.yml --profile automation logs --no-color --tail 100 n8n
+          fi
       - name: Stop the stack
         if: always()
-        run: docker compose down --volumes
+        run: |
+          if test -f .automation.env; then
+            docker compose --env-file .automation.env -f docker-compose.yml -f n8n/compose.yml --profile automation down --volumes
+          else
+            docker compose down --volumes
+          fi

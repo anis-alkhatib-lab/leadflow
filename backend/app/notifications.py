@@ -5,8 +5,8 @@ from email.message import EmailMessage
 from sqlalchemy import exists, select, text
 from sqlalchemy.orm import Session
 
-from app.db import SessionLocal, clock, settings, workspace_lock
-from app.models import OPEN_STAGES, DeliveryAttempt, Lead, Notification
+from app.db import SessionLocal, clock, settings, utc_now, workspace_lock
+from app.models import OPEN_STAGES, DeliveryAttempt, Lead, Notification, SalesReport
 
 
 def notification_is_current(notification: Notification, lead: Lead) -> bool:
@@ -45,31 +45,51 @@ def queue_notification(db: Session, lead: Lead, kind: str, now: datetime, occurr
         "follow_up": ("Scheduled follow-up", "موعد متابعة مجدول"),
     }
     title = labels[kind][lead.locale == "ar"]
-    db.add(
-        Notification(
-            lead_id=lead.id,
-            kind=kind,
-            occurrence=occurrence,
-            recipient=lead.agent.email,
-            subject=f"{title} · {lead.name}",
-            created_at=now,
-            body=f"{title}\n{lead.name}\n{lead.email or lead.phone}\n\n{lead.inquiry}",
-        )
+    notification = Notification(
+        lead_id=lead.id,
+        kind=kind,
+        occurrence=occurrence,
+        recipient=lead.agent.email,
+        subject=f"{title} · {lead.name}",
+        created_at=now,
+        body=f"{title}\n{lead.name}\n{lead.email or lead.phone}\n\n{lead.inquiry}",
     )
+    db.add(notification)
+    return notification
+
+
+def reminder_candidates(now: datetime, minutes: int):
+    has_reminder = exists().where(
+        Notification.lead_id == Lead.id,
+        Notification.kind == "reminder",
+        Notification.status != "cancelled",
+    )
+    return select(Lead).where(
+        Lead.stage == "new", Lead.created_at <= now - timedelta(minutes=minutes), ~has_reminder
+    )
+
+
+def queue_reminder(db: Session, lead: Lead, now: datetime):
+    existing = db.scalar(
+        select(Notification)
+        .where(
+            Notification.lead_id == lead.id,
+            Notification.kind == "reminder",
+        )
+        .with_for_update()
+    )
+    if existing is None:
+        return queue_notification(db, lead, "reminder", now)
+    if existing.status == "cancelled":
+        existing.status = "pending"
+    return existing
 
 
 def queue_due(db: Session, now: datetime):
-    has_reminder = exists().where(Notification.lead_id == Lead.id, Notification.kind == "reminder")
-    new_leads = db.scalars(
-        select(Lead).where(
-            Lead.stage == "new",
-            Lead.agent_id.is_not(None),
-            Lead.created_at <= now - timedelta(hours=24),
-            ~has_reminder,
-        )
-    )
-    for lead in new_leads:
-        queue_notification(db, lead, "reminder", now)
+    if settings.reminder_owner == "leadflow":
+        new_leads = db.scalars(reminder_candidates(now, 1440).where(Lead.agent_id.is_not(None)))
+        for lead in new_leads:
+            queue_reminder(db, lead, now)
 
     scheduled = list(
         db.scalars(
@@ -98,14 +118,19 @@ def queue_due(db: Session, now: datetime):
             notification.status = "pending"
 
 
-def send_message(notification: Notification):
+def send_message(notification: Notification | SalesReport):
     message = EmailMessage()
     message["From"] = settings.smtp_sender
     message["To"] = notification.recipient
     message["Subject"] = notification.subject
     created = notification.created_at.strftime("%Y%m%d%H%M%S%f")
-    message["Message-ID"] = f"<notification-{notification.id}-{created}@leadflow.local>"
-    message.set_content(notification.body)
+    kind = "report" if isinstance(notification, SalesReport) else "notification"
+    message["Message-ID"] = f"<{kind}-{notification.id}-{created}@leadflow.local>"
+    if isinstance(notification, SalesReport):
+        message.set_content(notification.subject)
+        message.add_alternative(notification.body, subtype="html")
+    else:
+        message.set_content(notification.body)
     smtp = smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=4)
     try:
         smtp.send_message(message)
@@ -126,6 +151,7 @@ def deliver_pending(db: Session, now: datetime, send=send_message, batch: int = 
     db.commit()
     for identifier in pending:
         with db.begin():
+            workspace_lock(db)
             row = db.scalar(
                 select(Notification)
                 .where(
@@ -136,9 +162,14 @@ def deliver_pending(db: Session, now: datetime, send=send_message, batch: int = 
             )
             if row is None:
                 continue
-            if not notification_is_current(row, db.get_one(Lead, row.lead_id)):
+            lead = db.get_one(Lead, row.lead_id)
+            if not notification_is_current(row, lead):
                 row.status = "cancelled"
                 continue
+            if row.kind == "reminder":
+                minutes = settings.reminder_minutes if settings.reminder_owner == "n8n" else 1440
+                if lead.created_at > now - timedelta(minutes=minutes):
+                    continue
             row.attempts += 1
             try:
                 send(row)
@@ -159,6 +190,36 @@ def deliver_pending(db: Session, now: datetime, send=send_message, batch: int = 
             )
 
 
+def deliver_reports(db: Session, send=send_message, batch: int = 20):
+    now = utc_now()
+    due = (SalesReport.status == "pending", SalesReport.next_attempt_at <= now)
+    identifiers = list(
+        db.scalars(select(SalesReport.id).where(*due).order_by(SalesReport.id).limit(batch))
+    )
+    db.commit()
+    for identifier in identifiers:
+        with db.begin():
+            report = db.scalar(
+                select(SalesReport)
+                .where(SalesReport.id == identifier, *due)
+                .with_for_update(skip_locked=True)
+            )
+            if report is None:
+                continue
+            report.attempts += 1
+            try:
+                send(report)
+            except (OSError, smtplib.SMTPException) as exc:
+                report.last_error = type(exc).__name__
+                report.next_attempt_at = now + timedelta(seconds=30 * report.attempts)
+                if report.attempts >= 3:
+                    report.status = "failed"
+            else:
+                report.status = "sent"
+                report.last_error = None
+                report.sent_at = now
+
+
 def run_tick(now: datetime | None = None, session_factory=SessionLocal, send=send_message):
     with session_factory() as db:
         with db.begin():
@@ -166,6 +227,7 @@ def run_tick(now: datetime | None = None, session_factory=SessionLocal, send=sen
             effective_time = now or clock(db)
             queue_due(db, effective_time)
         deliver_pending(db, effective_time, send=send)
+        deliver_reports(db, send=send)
 
 
 def start_worker_lock(connection):

@@ -1,0 +1,12 @@
+{
+  "event_id": "lead-demo-001",
+  "name": "Ahmed Khaled",
+  "email": "ahmed.demo@example.com",
+  "phone": "+971500000001",
+  "source": "Website",
+  "interest": "Property purchase",
+  "budget": 750000,
+  "currency": "AED",
+  "message": "Interested in a two bedroom apartment",
+  "locale": "en"
+}

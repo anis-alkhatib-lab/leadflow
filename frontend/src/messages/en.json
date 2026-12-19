@@ -1,4 +1,16 @@
 {
+  "n8nStatus": {
+    "title": "n8n workflows", "available": "The local editor is available.", "loading": "Checking availability…",
+    "unavailable": "The local editor is unavailable.", "openEditor": "Open n8n editor",
+    "n8nOwner": "n8n schedules reminders for untouched New leads. LeadFlow sends queued emails.",
+    "leadflowOwner": "LeadFlow schedules reminders and sends queued emails.",
+    "intake": { "name": "Lead Intake and CRM Automation", "description": "Receive inquiries, route matches for review and assign new leads." },
+    "followUp": { "name": "Automated Lead Follow-up and Escalation", "description": "Queue due owner reminders and leave unassigned leads for triage." },
+    "dailyReport": { "name": "Daily Sales Intelligence and Reporting", "description": "Deliver a local-day sales brief to management." },
+    "enabled": "Published", "disabled": "Unpublished", "unknown": "Status unavailable", "recent": "Recent activity",
+    "historyUnavailable": "Execution history unavailable", "noRuns": "No saved executions",
+    "run": { "success": "Succeeded", "error": "Failed", "running": "Running", "waiting": "Waiting", "canceled": "Canceled", "crashed": "Crashed", "unknown": "Outcome unavailable" }
+  },
   "dashboard": "Overview", "leads": "All leads", "pipeline": "Pipeline", "imports": "CSV import",
   "agents": "Sales agents", "automation": "Automation", "notifications": "Notifications",
   "webhooks": "Webhooks", "workspace": "Workspace", "management": "Management",

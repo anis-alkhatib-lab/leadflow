@@ -66,6 +66,17 @@ export interface AutomationSettings {
   demo_mode: boolean;
   now: string;
 }
+
+export interface N8nStatus {
+  available: boolean;
+  editor_url: string | null;
+  reminder_owner: "leadflow" | "n8n";
+  workflows: {
+    key: "intake" | "followUp" | "dailyReport";
+    enabled: boolean | null;
+    recent: { status: string | null; started_at: string | null; stopped_at: string | null }[] | null;
+  }[];
+}
 export interface Notification {
   id: number;
   lead_id: number;
