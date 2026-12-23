@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     webhook_token: str = "leadflow-local-demo"
     demo_mode: bool = True
     demo_seed: bool = False
+    demo_read_only: bool = False
     automation_token: str = ""
     report_timezone: str = "Asia/Damascus"
     report_language: Literal["en", "ar"] = "en"

@@ -4,7 +4,17 @@ from datetime import date
 from hmac import compare_digest
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, Response, UploadFile
+from fastapi import (
+    Depends,
+    FastAPI,
+    File,
+    Header,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+)
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy import func, select, text
@@ -44,6 +54,13 @@ from app.schemas import (
 app = FastAPI(title="LeadFlow", version="1.0.0")
 app.include_router(automation_router)
 app.include_router(operator_router)
+
+
+@app.middleware("http")
+async def protect_public_demo(request: Request, call_next):
+    if settings.demo_read_only and request.method not in {"GET", "HEAD", "OPTIONS"}:
+        return JSONResponse(status_code=403, content={"detail": "demo_read_only"})
+    return await call_next(request)
 
 
 @app.exception_handler(RequestValidationError)
