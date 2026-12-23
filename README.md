@@ -2,6 +2,8 @@
 
 LeadFlow is an English and Arabic sales workspace for GCC real estate teams. It brings property inquiries into one pipeline, matches duplicate contacts, assigns leads to agents and reminds owners when a lead has been in **New** for 24 hours.
 
+[Open the live demo](https://leadflow-portfolio-demo-no-team-26ce.vercel.app) to browse the dashboard, follow-up queue, and 150 synthetic leads in English or Arabic. The shared demo is read-only. The first request after inactivity may take about a minute while the API starts.
+
 [Quick start](#quick-start) · [Try the demo](#try-the-demo) · [Reset the demo](#reset-the-demo) · [Project guides](#project-guides)
 
 [![LeadFlow desktop overview](docs/screenshots/overview-en.png)](docs/screenshots/overview-en.png)
