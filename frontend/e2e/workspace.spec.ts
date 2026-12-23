@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { expect, test, type APIRequestContext } from "@playwright/test";
+import type { Notification } from "../src/lib/types";
 
 const root = resolve(process.cwd(), "..");
 const inbox = process.env.LEADFLOW_E2E_MAILPIT_URL ?? "http://127.0.0.1:8025";
@@ -14,9 +15,18 @@ async function findLead(request: APIRequestContext, email: string) {
 }
 
 async function deliveries(request: APIRequestContext, id: number) {
-  const response = await request.get("/api/notifications");
-  expect(response.ok()).toBeTruthy();
-  return (await response.json()).items.filter((item: { lead_id: number }) => item.lead_id === id);
+  const matches = new Map<number, Notification>();
+  let scanned = 0;
+  for (let page = 1; ; page += 1) {
+    const response = await request.get(`/api/notifications?page=${page}`);
+    expect(response.ok()).toBeTruthy();
+    const { items, total }: { items: Notification[]; total: number } = await response.json();
+    for (const item of items) {
+      if (item.lead_id === id) matches.set(item.id, item);
+    }
+    scanned += items.length;
+    if (items.length === 0 || scanned >= total) return [...matches.values()];
+  }
 }
 
 test("Arabic mobile edits show no scheduling controls and fit long names", async ({ browser, baseURL, request }) => {

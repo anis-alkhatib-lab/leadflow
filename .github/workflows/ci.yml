@@ -14,8 +14,8 @@ jobs:
     timeout-minutes: 20
     env:
       CI: "true"
-      COMPOSE_PROJECT_NAME: leadflow-automation-ci
-      LEADFLOW_COMPOSE_PROJECT: leadflow-automation-ci
+      COMPOSE_PROJECT_NAME: leadflow-automation-demo
+      LEADFLOW_COMPOSE_PROJECT: leadflow-automation-demo
       NEXT_TELEMETRY_DISABLED: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
