@@ -8,7 +8,7 @@ process.chdir(fileURLToPath(new URL('../../', import.meta.url)));
 const local = '.automation.env';
 const [action, ...args] = process.argv.slice(2);
 const project = process.env.LEADFLOW_COMPOSE_PROJECT;
-const isolatedProject = ['leadflow-automation-demo', 'leadflow-automation-qa-final'].includes(project);
+const isolatedProject = ['leadflow-automation-demo', 'leadflow-automation-qa-final', 'leadflow-automation-ci'].includes(project);
 const prefix = ['compose', ...(project ? ['-p', project] : []), '-f', 'docker-compose.yml'];
 const automation = [...prefix, '-f', 'n8n/compose.yml', '--profile', 'automation',
   ...(existsSync('.env') ? ['--env-file', '.env'] : []), '--env-file', local];

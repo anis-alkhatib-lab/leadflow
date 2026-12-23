@@ -13,7 +13,7 @@ const authorization = { Authorization: `Bearer ${config.AUTOMATION_TOKEN}` };
 const run = randomUUID().slice(0, 8);
 const wait = (time) => new Promise((resolve) => setTimeout(resolve, time));
 const project = config.LEADFLOW_COMPOSE_PROJECT ?? 'leadflow-automation-demo';
-assert(['leadflow-automation-demo', 'leadflow-automation-qa-final'].includes(project));
+assert(['leadflow-automation-demo', 'leadflow-automation-qa-final', 'leadflow-automation-ci'].includes(project));
 const composeArgs = ['compose', '-p', project, '-f', 'docker-compose.yml', '-f', 'n8n/compose.yml',
   ...(existsSync('.env') ? ['--env-file', '.env'] : []), '--env-file', '.automation.env', '--profile', 'automation'];
 const compose = (...args) => execFileSync('docker', [...composeArgs, ...args], { stdio: 'pipe' });

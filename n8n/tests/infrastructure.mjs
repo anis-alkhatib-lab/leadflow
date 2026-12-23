@@ -5,7 +5,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { parseEnv } from 'node:util';
 
 const project = process.env.LEADFLOW_COMPOSE_PROJECT;
-assert(['leadflow-automation-demo', 'leadflow-automation-qa-final'].includes(project));
+assert(['leadflow-automation-demo', 'leadflow-automation-qa-final', 'leadflow-automation-ci'].includes(project));
 const config = { ...parseEnv(readFileSync('.automation.env', 'utf8')), ...process.env };
 const composeArgs = ['compose', '-p', project, '-f', 'docker-compose.yml',
   '-f', 'n8n/compose.yml', '--profile', 'automation',
