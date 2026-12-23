@@ -8,6 +8,7 @@ import { cloneElement, useId, useState, type HTMLAttributes, type ReactElement }
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { ApiError, write } from "@/lib/api";
+import { demoReadOnly } from "@/lib/demo";
 import type { Intake, Lead, Locale } from "@/lib/types";
 import { ErrorState, LeadLink, Modal, Select, useToast } from "./common";
 import { Button } from "./ui/button";
@@ -54,6 +55,7 @@ export function Field({ label, error, children }: {
 export function NewLeadButton() {
   const t = useTranslations();
   const [open, setOpen] = useState(false);
+  if (demoReadOnly) return null;
   return <>
     <Button onClick={() => setOpen(true)}><Plus size={16} />{t("newLead")}</Button>
     {open && <LeadForm close={() => setOpen(false)} />}

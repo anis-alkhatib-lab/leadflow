@@ -102,7 +102,7 @@
   "follow_up": "متابعة مجدولة", "retry": "إعادة المحاولة", "retried": "أُضيفت الرسالة إلى طابور الإرسال",
   "mailpit": "فتح Mailpit", "noNotifications": "لا توجد إشعارات", "noNotificationsText": "تظهر سجلات التسليم عند جدولة رسالة.",
   "deliveryAttempts": "محاولات التسليم", "noAttempts": "لا توجد محاولات تسليم بعد.", "deliveryError": "خطأ SMTP",
-  "profile": "منسّق المبيعات", "localDemo": "مساحة محلية",
+  "profile": "منسّق المبيعات", "localDemo": "مساحة محلية", "publicDemo": "عرض تجريبي للقراءة فقط",
   "requiredName": "أدخل الاسم.", "more": "المزيد",
   "cancelled": "أُلغي", "notificationCancelled": "أُلغي إرسال هذه الرسالة.",
   "skipToContent": "الانتقال إلى المحتوى الرئيسي"

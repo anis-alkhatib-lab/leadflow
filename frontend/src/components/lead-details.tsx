@@ -6,6 +6,7 @@ import { useLocale, useTranslations } from "next-intl";
 import Link from "next/link";
 import { useState } from "react";
 import { useApi, write } from "@/lib/api";
+import { demoReadOnly } from "@/lib/demo";
 import type { Activity, Lead, LeadDetails } from "@/lib/types";
 import { Badge, ErrorState, Loading, PageHeader, Stamp, useToast } from "./common";
 import { LeadForm } from "./lead-form";
@@ -48,7 +49,7 @@ export function LeadDetailsScreen({ id }: { id: number }) {
   return <>
     <div className="mb-3"><Button variant="ghost" size="small" asChild><Link href={`/${locale}/leads`}><ArrowLeft size={15} className="mirror" />{t("backToLeads")}</Link></Button></div>
     <PageHeader title={lead.name} description={lead.company || lead.city || t("leadDetails")}
-      actions={<><StageSelector lead={lead} disabled={isUpdating} change={(stage) => {
+      actions={!demoReadOnly && <><StageSelector lead={lead} disabled={isUpdating} change={(stage) => {
         assignment.reset();
         stageUpdate.mutate({ id, stage });
       }} />
@@ -66,11 +67,12 @@ export function LeadDetailsScreen({ id }: { id: number }) {
             <div><dt>{t("city")}</dt><dd><bdi>{lead.city || "—"}</bdi></dd></div>
             <div><dt>{t("owner")}</dt><dd><bdi>{lead.agent?.name ?? t("unassigned")}</bdi></dd></div>
             <div><dt>{t("source")}</dt><dd>{t(lead.source)}</dd></div>
+            {demoReadOnly && <div><dt>{t("stage")}</dt><dd><Badge value={lead.stage} /></dd></div>}
             <div><dt>{t("category")}</dt><dd><Badge value={lead.category} /></dd></div>
             <div><dt>{t("createdAt")}</dt><dd className="card-row"><Stamp value={lead.created_at} time />{lead.overdue && <Badge value="overdue" />}</dd></div>
             <div><dt>{t("leadLanguage")}</dt><dd>{lead.locale === "en" ? "English" : "العربية"}</dd></div>
           </dl>
-          {!lead.agent && <div className="mt-4"><Button variant="outline" onClick={() => {
+          {!demoReadOnly && !lead.agent && <div className="mt-4"><Button variant="outline" onClick={() => {
             stageUpdate.reset();
             assignment.mutate();
           }} disabled={isUpdating}>{t("assignOwner")}</Button></div>}

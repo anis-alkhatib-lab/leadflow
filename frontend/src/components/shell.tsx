@@ -9,6 +9,7 @@ import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { demoReadOnly } from "@/lib/demo";
 import { cn } from "@/lib/utils";
 import { ToastProvider } from "./common";
 import { Button } from "./ui/button";
@@ -18,13 +19,13 @@ const sections = [
     { key: "dashboard", slug: "", icon: LayoutDashboard },
     { key: "leads", slug: "/leads", icon: List },
     { key: "pipeline", slug: "/pipeline", icon: GitPullRequest },
-    { key: "intake", slug: "/imports", icon: FileUp },
+    ...(!demoReadOnly ? [{ key: "intake", slug: "/imports", icon: FileUp }] : []),
   ] },
-  { title: "management", items: [
+  ...(!demoReadOnly ? [{ title: "management", items: [
     { key: "agents", slug: "/agents", icon: UsersRound },
     { key: "automation", slug: "/automation", icon: Zap },
     { key: "notifications", slug: "/notifications", icon: Bell },
-  ] },
+  ] }] : []),
 ];
 
 export function Shell({ children }: { children: ReactNode }) {
@@ -82,7 +83,7 @@ export function Shell({ children }: { children: ReactNode }) {
         </nav>
         <div className="sidebar-foot">
           <div className="workspace-profile" title={t("profile")}>
-            <div className="nav-text"><strong>{t("salesWorkspace")}</strong><small>{t("localDemo")}</small></div>
+            <div className="nav-text"><strong>{t("salesWorkspace")}</strong><small>{t(demoReadOnly ? "publicDemo" : "localDemo")}</small></div>
           </div>
           <Button className="collapse-toggle" variant="ghost" size="icon" onClick={() => setCollapsed(!collapsed)}
             title={t(collapsed ? "expand" : "collapse")} aria-label={t(collapsed ? "expand" : "collapse")}>
@@ -99,8 +100,10 @@ export function Shell({ children }: { children: ReactNode }) {
             <span>{t(active?.key ?? "workspace")}</span>
           </div>
           <div className="top-actions">
-            <Button size="icon" variant="ghost" asChild><Link href={`${base}/notifications`} aria-label={t("notifications")}><Bell size={18} /></Link></Button>
-            <span className="top-divider" />
+            {!demoReadOnly && <>
+              <Button size="icon" variant="ghost" asChild><Link href={`${base}/notifications`} aria-label={t("notifications")}><Bell size={18} /></Link></Button>
+              <span className="top-divider" />
+            </>}
             <Button size="small" variant="outline" asChild><Link href={`/${locale === "en" ? "ar" : "en"}${branch}${search ? `?${search}` : ""}`} aria-label={t("language")}>
               <span lang={locale === "en" ? "ar" : "en"}>{locale === "en" ? "العربية" : "English"}</span>
             </Link></Button>

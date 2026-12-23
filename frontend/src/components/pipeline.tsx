@@ -5,6 +5,7 @@ import { ArrowLeft, ChevronRight, Clock3, Inbox, Mail, Phone, Search, UserRound 
 import { useFormatter, useTranslations } from "next-intl";
 import { useEffect, useRef, useState } from "react";
 import { useApi } from "@/lib/api";
+import { demoReadOnly } from "@/lib/demo";
 import { initialLeadFilters, overviewLeadPath, pipelineLeadQuery, type LeadFilters, type QueueView } from "@/lib/lead-filters";
 import { stages, type DashboardData, type Lead, type Stage } from "@/lib/types";
 import { Avatar, ErrorState, LeadLink, Loading, Stamp } from "./common";
@@ -61,13 +62,13 @@ function QueueLeadDetails({ lead, pending, move, children }: {
         {t(stage)}
       </li>)}
     </ol>
-    <div className={styles.actions}>
+    {!demoReadOnly && <div className={styles.actions}>
       <div>
         <span>{t("queue.move")}</span>
         <StageSelector lead={lead} disabled={pending} change={move} />
       </div>
       {children}
-    </div>
+    </div>}
     <div className={styles.detailContent}>
       {lead.overdue && <p className={styles.alert}><Clock3 size={16} aria-hidden="true" />{t("overdueNote")}</p>}
       <section className={styles.inquiry}>

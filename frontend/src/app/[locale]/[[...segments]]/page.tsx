@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import { demoReadOnly } from "@/lib/demo";
 import { Dashboard } from "@/components/dashboard";
 import { Intake } from "@/components/intake-tools";
 import { LeadDetailsScreen } from "@/components/lead-details";
@@ -8,8 +9,8 @@ import { Pipeline } from "@/components/pipeline";
 import { Agents, Automation } from "@/components/team-settings";
 
 const routes = {
-  leads: LeadList, pipeline: Pipeline, imports: Intake, agents: Agents,
-  automation: Automation, notifications: NotificationHistory,
+  leads: LeadList, pipeline: Pipeline,
+  ...(!demoReadOnly ? { imports: Intake, agents: Agents, automation: Automation, notifications: NotificationHistory } : {}),
 };
 
 export default async function Page({ params }: { params: Promise<{ segments?: string[] }> }) {
@@ -20,7 +21,7 @@ export default async function Page({ params }: { params: Promise<{ segments?: st
   }
   if (segments.length === 1 && Object.hasOwn(routes, segments[0])) {
     const Screen = routes[segments[0] as keyof typeof routes];
-    return <Screen />;
+    if (Screen) return <Screen />;
   }
   notFound();
 }

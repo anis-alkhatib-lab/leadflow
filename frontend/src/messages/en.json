@@ -102,7 +102,7 @@
   "follow_up": "Scheduled follow-up", "retry": "Retry", "retried": "Delivery queued",
   "mailpit": "Open Mailpit", "noNotifications": "No notifications", "noNotificationsText": "Delivery records appear when an email is queued.",
   "deliveryAttempts": "Delivery attempts", "noAttempts": "No delivery attempts yet.", "deliveryError": "SMTP error",
-  "profile": "Sales coordinator", "localDemo": "Local workspace",
+  "profile": "Sales coordinator", "localDemo": "Local workspace", "publicDemo": "Read-only demo",
   "requiredName": "Enter a name.", "more": "More",
   "cancelled": "Cancelled", "notificationCancelled": "This delivery was cancelled.",
   "skipToContent": "Skip to main content"
