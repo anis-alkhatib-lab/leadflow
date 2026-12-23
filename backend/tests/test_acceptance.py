@@ -1,10 +1,13 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
+from time import monotonic, sleep
 
-from sqlalchemy import func, select
+import pytest
+from sqlalchemy import func, select, text
+from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from app.db import SessionLocal, settings, utc_now
-from app.models import Lead, Notification
+from app.models import Activity, Lead, Notification, SourceEvent, Workspace
 from app.notifications import run_tick
 
 
@@ -148,28 +151,51 @@ def test_rotation_and_unassigned_queue(client):
     assert client.get("/notifications").json()["total"] == 5
 
 
-def test_24_hour_reminder_is_sent_once_only_for_new(client):
+def test_workspace_and_daily_report_share_the_exact_24_hour_boundary(client, monkeypatch):
+    start = datetime(2026, 12, 16, tzinfo=UTC)
+    monkeypatch.setattr("app.db.utc_now", lambda: start)
+    unassigned = add_lead(client, "unassigned")
     add_agent(client)
     first = add_lead(client, "new")
     second = add_lead(client, "contacted")
     client.patch(f"/leads/{second}/stage", json={"stage": "contacted"}).raise_for_status()
-    start = datetime.fromisoformat(client.get(f"/leads/{first}").json()["lead"]["created_at"])
+    # A legacy due time has no effect on a Contacted lead.
+    with SessionLocal.begin() as db:
+        db.get_one(Lead, second).follow_up_at = start
+    monkeypatch.setattr("app.db.utc_now", lambda: start + timedelta(microseconds=1))
+    younger = add_lead(client, "younger")
+    monkeypatch.setattr(settings, "automation_token", "integration-test-only")
     deliveries = []
 
     def send(item):
         deliveries.append((item.lead_id, item.kind))
 
     run_tick(start + timedelta(hours=24, microseconds=-1), send=send)
-    assert [kind for _, kind in deliveries] == ["assignment", "assignment"]
+    assert [kind for _, kind in deliveries] == ["assignment"] * 3
+    monkeypatch.setattr("app.db.utc_now", lambda: start + timedelta(hours=24))
     for _ in range(2):
-        run_tick(start + timedelta(hours=24), send=send)
+        run_tick(send=send)
+    workspace = client.get("/dashboard").json()
+    assert {row["id"]: row["overdue"] for row in workspace["recent"]} == {
+        unassigned: True,
+        first: True,
+        second: False,
+        younger: False,
+    }
+    assert client.get(f"/leads/{unassigned}").json()["lead"]["overdue"]
+    report = client.get(
+        "/integrations/n8n/reports/daily", headers={"Authorization": "Bearer integration-test-only"}
+    )
+    report.raise_for_status()
+    assert report.json()["pipeline"]["overdue"] == workspace["overdue"] == 2
+    assert "outstanding_follow_ups" not in report.json()["pipeline"]
     assert [lead for lead, kind in deliveries if kind == "reminder"] == [first]
     rows = client.get("/notifications").json()["items"]
     assert sum(row["kind"] == "reminder" and row["status"] == "sent" for row in rows) == 1
 
 
 def test_won_stage_history_and_filtered_conversion(client):
-    add_agent(client)
+    owner = add_agent(client)
     ids = [add_lead(client, str(i)) for i in range(4)]
     route = f"/leads/{ids[0]}"
     for _ in range(2):
@@ -181,8 +207,66 @@ def test_won_stage_history_and_filtered_conversion(client):
         len(changes) == 1 and changes[0]["previous_stage"] == "new" and changes[0]["stage"] == "won"
     )
     assert datetime.fromisoformat(changes[0]["created_at"]).utcoffset() == timedelta(0)
-    assert client.get("/dashboard?source=manual&agent=1").json()["won_rate"] == 25
-    assert client.get("/dashboard?source=csv").json()["won_rate"] is None
+    add_agent(client, "b")
+    add_lead(client, "another-owner")
+    filters = {"source": "manual", "agent": owner["id"]}
+    response = client.get("/dashboard", params=filters)
+    assert response.status_code == 200
+    summary = response.json()
+    assert "trend" not in summary
+    assert summary["total"] == 4
+    assert summary["overdue"] == 0
+    assert summary["unassigned"] == 0
+    assert summary["won_rate"] == 25
+    assert summary["sources"] == [
+        {"key": "manual", "count": 4},
+        {"key": "csv", "count": 0},
+        {"key": "webhook", "count": 0},
+    ]
+    assert [lead["id"] for lead in summary["recent"]] == ids[::-1]
+    empty = client.get("/dashboard?source=csv").json()
+    assert empty["total"] == 0
+    assert empty["won_rate"] is None
+    assert empty["recent"] == []
+    client.put("/settings/clock", json={"hours": 25}).raise_for_status()
+    assert client.get("/dashboard", params=filters).json()["overdue"] == 3
+
+
+def test_notification_cancellation_failure_rolls_back_stage_and_history(client):
+    add_agent(client)
+    lead = add_lead(client, "due")
+    when = utc_now() + timedelta(hours=24)
+
+    def offline_for_reminder(item):
+        if item.kind == "reminder":
+            raise ConnectionRefusedError("SMTP is offline")
+
+    run_tick(when, send=offline_for_reminder)
+    route = f"/leads/{lead}"
+    before = client.get(route).json()
+    with SessionLocal.begin() as db:
+        db.execute(
+            text("""
+            ALTER TABLE notifications ADD CONSTRAINT test_reject_cancellation
+            CHECK (status <> 'cancelled')
+        """)
+        )
+    try:
+        with pytest.raises(IntegrityError, match="test_reject_cancellation"):
+            client.patch(f"{route}/stage", json={"stage": "contacted"})
+        assert client.get(route).json() == before
+        assert client.get("/notifications?status=failed").json()["total"] == 1
+    finally:
+        with SessionLocal.begin() as db:
+            db.execute(text("ALTER TABLE notifications DROP CONSTRAINT test_reject_cancellation"))
+
+    for _ in range(2):
+        client.patch(f"{route}/stage", json={"stage": "contacted"}).raise_for_status()
+    details = client.get(route).json()
+    assert details["lead"]["stage"] == "contacted"
+    assert [row["stage"] for row in details["activity"] if row["kind"] == "stage"] == ["contacted"]
+    cancelled = client.get("/notifications?status=cancelled").json()["items"]
+    assert [(row["lead_id"], row["kind"]) for row in cancelled] == [(lead, "reminder")]
 
 
 def test_concurrent_webhook_replays_and_cross_source_submissions(client):
@@ -207,25 +291,119 @@ def test_concurrent_webhook_replays_and_cross_source_submissions(client):
         assert db.scalar(select(func.count()).select_from(Notification)) == 1
 
 
-def test_smtp_failure_requires_one_retry_and_keeps_attempts(client):
+def test_assignment_notification_write_failure_rolls_back_webhook_intake(client):
+    first = add_agent(client, "a")
+    second = add_agent(client, "b")
+    existing = add_lead(client, "existing")
+    headers = {"Authorization": f"Bearer {settings.webhook_token}"}
+    payload = {"name": "Retry me", "email": "retry@example.com", "event_id": "retry-event"}
+    with SessionLocal.begin() as db:
+        db.execute(
+            text("""
+            CREATE FUNCTION reject_assignment_email() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                RAISE EXCEPTION 'test assignment email failure';
+            END
+            $$
+        """)
+        )
+        db.execute(
+            text("""
+            CREATE CONSTRAINT TRIGGER reject_assignment_email
+            AFTER INSERT ON notifications DEFERRABLE INITIALLY DEFERRED
+            FOR EACH ROW WHEN (NEW.kind = 'assignment')
+            EXECUTE FUNCTION reject_assignment_email()
+        """)
+        )
+    try:
+        with pytest.raises(DBAPIError, match="test assignment email failure"):
+            client.post("/webhooks/leads", headers=headers, json=payload)
+        assert [lead["id"] for lead in client.get("/leads").json()["items"]] == [existing]
+        assert client.get("/notifications").json()["total"] == 1
+        with SessionLocal() as db:
+            assert db.scalars(select(Activity.lead_id)).all() == [existing, existing]
+            assert db.scalars(select(SourceEvent.lead_id)).all() == [existing]
+            assert db.get_one(Workspace, 1).last_agent_id == first["id"]
+    finally:
+        with SessionLocal.begin() as db:
+            db.execute(text("DROP TRIGGER reject_assignment_email ON notifications"))
+            db.execute(text("DROP FUNCTION reject_assignment_email()"))
+
+    retry = client.post("/webhooks/leads", headers=headers, json=payload)
+    assert retry.status_code == 201
+    assert retry.json()["replayed"] is False
+    details = client.get(f"/leads/{retry.json()['lead_id']}").json()
+    assert details["lead"]["agent"]["id"] == second["id"]
+    assert [row["kind"] for row in details["activity"]] == ["assigned", "created"]
+
+
+def test_concurrent_retries_recover_assignment_and_reminder_once(client):
     add_agent(client)
     lead = add_lead(client, "recovery")
+    when = utc_now() + timedelta(hours=24)
 
     def unavailable(_item):
         raise ConnectionRefusedError("SMTP is offline")
 
-    run_tick(utc_now(), send=unavailable)
-    record = client.get("/notifications?status=failed").json()["items"][0]
-    assert record["lead_id"] == lead and record["attempts"] == 1
-    for _ in range(2):
-        client.post(f"/notifications/{record['id']}/retry").raise_for_status()
+    run_tick(when, send=unavailable)
+    failed = client.get("/notifications?status=failed").json()["items"]
+    assert {(row["lead_id"], row["kind"], row["attempts"]) for row in failed} == {
+        (lead, "assignment", 1),
+        (lead, "reminder", 1),
+    }
+
+    def retry(row):
+        response = client.post(f"/notifications/{row['id']}/retry")
+        response.raise_for_status()
+        return response.json()
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        assert list(pool.map(retry, failed * 2)) == [{"status": "pending"}] * 4
+
     delivered = []
     for _ in range(2):
-        run_tick(utc_now(), send=lambda item: delivered.append(item.id))
-    assert delivered == [record["id"]]
-    attempts = client.get(f"/notifications/{record['id']}/attempts").json()
-    assert [attempt["status"] for attempt in attempts] == ["sent", "failed"]
+        run_tick(when, send=lambda item: delivered.append(item.kind))
+    for row in failed:
+        assert retry(row) == {"status": "sent"}
+        attempts = client.get(f"/notifications/{row['id']}/attempts").json()
+        assert [(attempt["status"], attempt["error"]) for attempt in attempts] == [
+            ("sent", None),
+            ("failed", "SMTP is offline"),
+        ]
+    run_tick(when, send=lambda item: delivered.append(item.kind))
+    assert delivered == ["assignment", "reminder"]
     assert client.get("/leads").json()["total"] == 1
+
+
+def test_notification_retry_locks_workspace_before_notification(client):
+    add_agent(client)
+    add_lead(client, "recovery")
+
+    def unavailable(_item):
+        raise ConnectionRefusedError("SMTP is offline")
+
+    run_tick(send=unavailable)
+    notification = client.get("/notifications?status=failed").json()["items"][0]
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with SessionLocal.begin() as db:
+            db.get_one(Notification, notification["id"], with_for_update=True)
+            retry = pool.submit(client.post, f"/notifications/{notification['id']}/retry")
+            workspace_lock_held_by_retry = text("""
+                SELECT EXISTS (
+                    SELECT FROM pg_locks
+                    WHERE locktype = 'advisory' AND granted
+                      AND classid = 0 AND objid = 415021 AND objsubid = 1
+                      AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
+                )
+            """)
+            deadline = monotonic() + 5
+            while not db.scalar(workspace_lock_held_by_retry):
+                assert monotonic() < deadline, (
+                    "retry waited on the notification without the workspace lock"
+                )
+                sleep(0.01)
+        assert retry.result(timeout=5).json() == {"status": "pending"}
 
 
 def test_failed_reminder_cannot_be_retried_after_contact(client):
@@ -249,51 +427,102 @@ def test_failed_reminder_cannot_be_retried_after_contact(client):
     assert [attempt["status"] for attempt in attempts] == ["failed"]
 
 
-def test_rescheduled_follow_up_cancels_the_old_delivery(client):
+def test_reminder_rechecks_the_clock_between_queue_and_send(client, monkeypatch):
+    start = datetime(2026, 12, 16, tzinfo=UTC)
+    now = start
+    monkeypatch.setattr("app.db.utc_now", lambda: now)
     add_agent(client)
-    when = utc_now() + timedelta(hours=1)
-    fields = {"name": "Reschedule", "email": "reschedule@example.com"}
-    response = client.post("/leads", json={**fields, "follow_up_at": when.isoformat()})
-    lead = response.json()["lead_id"]
+    lead = add_lead(client, "rewind")
+    now = start + timedelta(hours=24)
+    delivered = []
 
-    def offline_for_follow_up(item):
-        if item.kind == "follow_up":
+    def rewind_after_assignment(row):
+        nonlocal now
+        delivered.append(row.kind)
+        if row.kind == "assignment":
+            now = start
+
+    run_tick(send=rewind_after_assignment)
+    assert delivered == ["assignment"]
+    pending = client.get("/notifications?status=pending").json()["items"]
+    assert [(row["kind"], row["lead_id"], row["attempts"]) for row in pending] == [
+        ("reminder", lead, 0)
+    ]
+
+    now = start + timedelta(hours=24)
+    run_tick(send=lambda row: delivered.append(row.kind))
+    assert delivered == ["assignment", "reminder"]
+
+
+def test_reminder_rechecks_eligibility_after_clock_rewind_and_stage_reentry(client, monkeypatch):
+    start = datetime(2026, 12, 16, tzinfo=UTC)
+    monkeypatch.setattr("app.db.utc_now", lambda: start)
+    add_agent(client)
+    lead = add_lead(client, "reentry")
+    route = f"/leads/{lead}/stage"
+
+    def offline_for_reminder(row):
+        if row.kind == "reminder":
             raise ConnectionRefusedError("SMTP is offline")
 
-    run_tick(when, send=offline_for_follow_up)
-    old = client.get("/notifications?status=failed").json()["items"][0]
-    later = when + timedelta(hours=1)
-    client.put(
-        f"/leads/{lead}", json={**fields, "follow_up_at": later.isoformat()}
-    ).raise_for_status()
-    assert client.post(f"/notifications/{old['id']}/retry").json()["status"] == "cancelled"
+    client.put("/settings/clock", json={"hours": 24}).raise_for_status()
+    run_tick(send=offline_for_reminder)
+    failed = client.get("/notifications?status=failed").json()["items"][0]
+    retry = f"/notifications/{failed['id']}/retry"
+    assert client.post(retry).json() == {"status": "pending"}
+    client.put("/settings/clock", json={"hours": 0}).raise_for_status()
     delivered = []
-    run_tick(when, send=lambda item: delivered.append(item.id))
+    run_tick(send=lambda row: delivered.append(row.id))
     assert delivered == []
+    attempts = f"/notifications/{failed['id']}/attempts"
+    assert [row["status"] for row in client.get(attempts).json()] == ["failed"]
+
+    client.patch(route, json={"stage": "contacted"}).raise_for_status()
+    client.put("/settings/clock", json={"hours": 24}).raise_for_status()
+    run_tick(send=lambda row: delivered.append(row.id))
+    assert delivered == []
+
     for _ in range(2):
-        run_tick(later, send=lambda item: delivered.append(item.id))
-    assert len(delivered) == 1 and delivered[0] != old["id"]
+        client.patch(route, json={"stage": "new"}).raise_for_status()
+        run_tick(send=lambda row: delivered.append(row.id))
+        client.patch(route, json={"stage": "contacted"}).raise_for_status()
+    assert delivered == [failed["id"]]
+    assert [row["status"] for row in client.get(attempts).json()] == ["sent", "failed"]
 
 
-def test_edit_follow_up_and_new_intake_use_updated_rules(client):
+def test_legacy_scheduling_input_is_accepted_without_scheduling(client, monkeypatch):
     add_agent(client)
-    lead = add_lead(client, "scheduled")
-    client.put("/settings/rules", json={"sales": ["عقار"], "rental": []}).raise_for_status()
-    when = utc_now() + timedelta(hours=4)
-    updated = client.put(
-        f"/leads/{lead}",
-        json={
-            "name": "أحمد",
-            "email": "scheduled@example.com",
-            "inquiry": "أبحث عن عقار",
-            "follow_up_at": when.isoformat(),
-            "locale": "ar",
+    monkeypatch.setattr(settings, "automation_token", "integration-test-only")
+    legacy_time = "2025-03-09T12:15:22.123456Z"
+    fields = {"name": "Legacy", "follow_up_at": legacy_time}
+    manual = client.post("/leads", json={**fields, "email": "manual@example.com"})
+    direct = client.post(
+        "/webhooks/leads",
+        headers={"Authorization": f"Bearer {settings.webhook_token}"},
+        json={**fields, "email": "direct@example.com", "event_id": "legacy-direct"},
+    )
+    partner = client.post(
+        "/integrations/n8n/intake",
+        headers={"Authorization": "Bearer integration-test-only"},
+        json={**fields, "email": "partner@example.com", "event_id": "legacy-partner"},
+    )
+    csv = client.post(
+        "/imports/csv",
+        files={
+            "file": (
+                "sample.csv",
+                f"name,email,follow_up_at\nLegacy,csv@example.com,{legacy_time}\n",
+            )
         },
     )
-    assert updated.json()["category"] == "sales"
-    assert updated.json()["follow_up_at"]
-    for _ in range(2):
-        run_tick(when, send=lambda _: None)
-    assert (
-        sum(row["kind"] == "follow_up" for row in client.get("/notifications").json()["items"]) == 1
-    )
+    assert [response.status_code for response in (manual, direct, partner, csv)] == [
+        201,
+        201,
+        201,
+        200,
+    ]
+    assert csv.json()["rows"][0]["outcome"] == "created"
+    assert {row["follow_up_at"] for row in client.get("/leads").json()["items"]} == {None}
+    deliveries = []
+    run_tick(send=lambda item: deliveries.append(item.kind))
+    assert deliveries == ["assignment"] * 4

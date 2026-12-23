@@ -5,7 +5,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { parseEnv } from 'node:util';
 
 const project = process.env.LEADFLOW_COMPOSE_PROJECT;
-assert(['leadflow-automation-demo', 'leadflow-automation-qa-final', 'leadflow-automation-ci'].includes(project));
+assert(['leadflow-automation-demo', 'leadflow-automation-qa-final'].includes(project));
 const config = { ...parseEnv(readFileSync('.automation.env', 'utf8')), ...process.env };
 const composeArgs = ['compose', '-p', project, '-f', 'docker-compose.yml',
   '-f', 'n8n/compose.yml', '--profile', 'automation',
@@ -47,9 +47,11 @@ assert.equal(dns.trim(), '');
 if (config.N8N_STATUS_KEY) {
   const headers = { 'X-N8N-API-KEY': config.N8N_STATUS_KEY };
   const { data: workflows } = await (await fetch(`${n8n}/api/v1/workflows`, { headers })).json();
-  assert.equal(workflows.filter(({ id }) => /^LF(?:Intake|Followup|DailyReport|Errors|Control)V1$/.test(id)).length, 5);
-  assert(workflows.filter(({ id }) => /^LF(?:Intake|Followup|DailyReport|Errors|Control)V1$/.test(id)).every(({ active }) => active));
-  for (const workflow of ['LFFollowupV1', 'LFDailyReportV1', 'LFControlV1']) {
+  const managed = workflows.filter(({ id }) => /^LF(?:Intake|DailyReport|Errors|Control)V1$/.test(id));
+  assert.equal(managed.length, 4);
+  assert(managed.every(({ active }) => active));
+  assert(!workflows.some(({ id, active }) => id === 'LFFollowupV1' && active));
+  for (const workflow of ['LFDailyReportV1', 'LFControlV1']) {
     const listed = await fetch(`${n8n}/api/v1/executions?workflowId=${workflow}&limit=3`, { headers });
     assert(listed.ok);
     const { data } = await listed.json();
@@ -117,7 +119,7 @@ try {
   manage('normal');
   await poll('standard LeadFlow readiness', async () => {
     const status = await (await fetch(`${api}/settings/n8n`)).json();
-    return status.reminder_owner === 'leadflow' && !status.available;
+    return !status.available;
   });
   assert((await fetch(`${api}/dashboard`)).ok);
   try { await fetch(`${n8n}/healthz`, { signal: AbortSignal.timeout(2000) }); assert.fail('n8n still reachable'); }

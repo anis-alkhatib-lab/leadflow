@@ -5,15 +5,12 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 import { cloneElement, useId, useState, type HTMLAttributes, type ReactElement } from "react";
-import { Controller, useForm } from "react-hook-form";
+import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { ApiError, write } from "@/lib/api";
-import { normalizeDateInput } from "@/lib/date-input";
 import type { Intake, Lead, Locale } from "@/lib/types";
-import { localDateTime } from "@/lib/utils";
 import { ErrorState, LeadLink, Modal, Select, useToast } from "./common";
 import { Button } from "./ui/button";
-import { DateField } from "./ui/date-field";
 import { Input } from "./ui/input";
 
 function validPhone(value: string) {
@@ -38,14 +35,6 @@ const leadSchema = z.object({
   city: short,
   inquiry: z.string().trim().max(4000, "too_long"),
   locale: z.enum(["en", "ar"]),
-  follow_up_at: z.string().transform((value, context) => {
-    const date = normalizeDateInput(value, true);
-    if (date === null) {
-      context.addIssue({ code: "custom", message: "invalidDateTimeFormat" });
-      return z.NEVER;
-    }
-    return date;
-  }),
 }).refine((value) => Boolean(value.email || value.phone), { path: ["phone"], message: "contact_required" });
 
 type Values = z.input<typeof leadSchema>;
@@ -76,21 +65,17 @@ export function LeadForm({ close, lead }: { close: () => void; lead?: Lead }) {
   const locale = useLocale() as Locale;
   const toast = useToast();
   const cache = useQueryClient();
-  const initialSchedule = localDateTime(lead?.follow_up_at ?? null);
-  const { register, control, handleSubmit, setError, formState: { errors } } = useForm<Values>({
+  const { register, handleSubmit, setError, formState: { errors } } = useForm<Values>({
     resolver: zodResolver(leadSchema),
     defaultValues: {
       name: lead?.name ?? "", email: lead?.email ?? "", phone: lead?.phone ?? "",
       company: lead?.company ?? "", city: lead?.city ?? "", inquiry: lead?.inquiry ?? "",
-      locale: lead?.locale ?? locale, follow_up_at: initialSchedule,
+      locale: lead?.locale ?? locale,
     },
   });
   const save = useMutation({
     mutationFn: (values: Values) => write<Lead | Intake>(lead ? `/leads/${lead.id}` : "/leads", lead ? "PUT" : "POST", {
       ...values, email: values.email || null, phone: values.phone || null,
-      follow_up_at: values.follow_up_at === initialSchedule
-        ? lead?.follow_up_at ?? null
-        : values.follow_up_at ? new Date(values.follow_up_at).toISOString() : null,
     }),
     onSuccess: () => {
       void cache.invalidateQueries();
@@ -128,12 +113,6 @@ export function LeadForm({ close, lead }: { close: () => void; lead?: Lead }) {
         <div className="form-wide"><Field label={t("inquiry")} error={errors.inquiry?.message && t(errors.inquiry.message)}>
           <textarea className="input" dir="auto" {...register("inquiry")} aria-invalid={Boolean(errors.inquiry)} />
         </Field></div>
-        <div className="form-wide">
-          <Controller name="follow_up_at" control={control} render={({ field, fieldState }) =>
-            <DateField withTime label={t("followUpTime")} inputRef={field.ref}
-              value={field.value} onChange={field.onChange} onBlur={field.onBlur}
-              error={fieldState.error?.message && t(fieldState.error.message)} />} />
-        </div>
       </div>
       {conflict?.outcome === "conflict" || conflict?.outcome === "duplicate" ? <div className="error-state" role="alert">
         {t(conflict.outcome === "conflict" ? "conflictMessage" : "duplicateMessage")}

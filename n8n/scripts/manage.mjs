@@ -8,7 +8,7 @@ process.chdir(fileURLToPath(new URL('../../', import.meta.url)));
 const local = '.automation.env';
 const [action, ...args] = process.argv.slice(2);
 const project = process.env.LEADFLOW_COMPOSE_PROJECT;
-const isolatedProject = ['leadflow-automation-demo', 'leadflow-automation-qa-final', 'leadflow-automation-ci'].includes(project);
+const isolatedProject = ['leadflow-automation-demo', 'leadflow-automation-qa-final'].includes(project);
 const prefix = ['compose', ...(project ? ['-p', project] : []), '-f', 'docker-compose.yml'];
 const automation = [...prefix, '-f', 'n8n/compose.yml', '--profile', 'automation',
   ...(existsSync('.env') ? ['--env-file', '.env'] : []), '--env-file', local];
@@ -86,7 +86,7 @@ async function main() {
     console.log(`n8n is ready at ${editor(settings)}.`);
     return;
   }
-  if (['setup', 'import', 'publish', 'export'].includes(action)) {
+  if (['preflight', 'setup', 'import', 'publish', 'export'].includes(action)) {
     const tokens = ['setup', 'import'].includes(action) ? JSON.stringify([
       settings.AUTOMATION_TOKEN, settings.AUTOMATION_HOOK_TOKEN, settings.AUTOMATION_CONTROL_TOKEN,
     ]) : undefined;
@@ -97,15 +97,13 @@ async function main() {
       writeFileSync('n8n/exports/leadflow.json', `${JSON.stringify(JSON.parse(output), null, 2)}\n`);
       return console.log('Wrote n8n/exports/leadflow.json');
     }
-    run('docker', [...automation, 'stop', 'n8n']);
-    try {
-      const output = run('docker', [...automation, 'run', '--rm', '--no-deps', '-T', '--entrypoint', 'node', 'n8n', ...script], true, tokens);
-      process.stdout.write(output);
-    } finally {
-      run('docker', [...automation, 'up', '--no-deps', '-d', 'n8n']);
-    }
+    if (action !== 'preflight') run('docker', [...automation, 'stop', 'n8n']);
+    const output = run('docker', [...automation, 'run', '--rm', '--no-deps', '-T', '--entrypoint', 'node', 'n8n', ...script], true, tokens);
+    process.stdout.write(output);
+    if (['preflight', 'import'].includes(action)) return;
+    run('docker', [...automation, 'up', '--no-deps', '-d', 'n8n']);
     await waitForEditor(settings);
-    if (action !== 'import') await verifyWebhook(settings);
+    await verifyWebhook(settings);
     return;
   }
   if (action === 'test') {
@@ -122,7 +120,6 @@ async function main() {
     } finally {
       run('docker', [...automation, 'start', 'scheduler', 'n8n']);
     }
-    await waitForEditor(settings);
     return;
   }
   if (action === 'sample') {
@@ -139,17 +136,17 @@ async function main() {
     process.exitCode = Number(!response.ok);
     return;
   }
-  if (action === 'follow-up' || action === 'report') {
-    const body = action === 'report' ? {
+  if (action === 'report') {
+    const body = {
       day: args.find((argument) => /^\d{4}-\d{2}-\d{2}$/.test(argument)),
       language: args.find((argument) => ['en', 'ar'].includes(argument)), preview: args.includes('--preview'),
-    } : {};
-    const response = await post(settings, `control/${action}`, body, settings.AUTOMATION_CONTROL_TOKEN);
+    };
+    const response = await post(settings, 'control/report', body, settings.AUTOMATION_CONTROL_TOKEN);
     console.log(response.status, await response.text());
     process.exitCode = Number(!response.ok);
     return;
   }
-  throw new Error('Use init, start, normal, setup, import, publish, export, sample, follow-up, report, test or reset-demo.');
+  throw new Error('Use init, start, normal, preflight, setup, import, publish, export, sample, report, test or reset-demo.');
 }
 
 try { await main(); }

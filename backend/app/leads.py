@@ -1,15 +1,17 @@
 import re
 import unicodedata
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time
+from typing import Literal
 
 from sqlalchemy import case, false, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.db import clock, workspace_lock
-from app.models import OPEN_STAGES, STAGES, Activity, Agent, Lead, SourceEvent, Workspace
-from app.notifications import queue_notification
-from app.schemas import LeadInput, LeadView
+from app.models import STAGES, Activity, Agent, Lead, SourceEvent, Workspace
+from app.notifications import cancel_obsolete, queue_notification
+from app.overdue import is_overdue, overdue_condition
+from app.schemas import InquiryInput, LeadInput, LeadView, Stage
 
 ARABIC_LETTERS = str.maketrans("أإآٱ", "اااا", "ـ")
 
@@ -34,7 +36,7 @@ def categorize(inquiry: str, rules: dict) -> str:
     return "other"
 
 
-def matches(db: Session, data: LeadInput) -> list[int]:
+def matches(db: Session, data: InquiryInput) -> list[int]:
     clauses = []
     if data.email:
         clauses.append(Lead.email == data.email)
@@ -56,18 +58,17 @@ def activity(db: Session, lead: Lead, kind: str, now: datetime, previous: str | 
     )
 
 
-def assign(db: Session, lead: Lead, now: datetime) -> bool:
+def _assign_next_owner(db: Session, lead: Lead, now: datetime) -> None:
     workspace = db.get_one(Workspace, 1)
     agents = list(db.scalars(select(Agent).where(Agent.active).order_by(Agent.id)))
     if not agents or lead.agent_id is not None:
-        return False
+        return
     agent = next((a for a in agents if a.id > (workspace.last_agent_id or 0)), agents[0])
     workspace.last_agent_id = agent.id
     lead.agent = agent
     db.flush()
     activity(db, lead, "assigned", now)
     queue_notification(db, lead, "assignment", now)
-    return True
 
 
 @dataclass
@@ -80,7 +81,7 @@ class IntakeResult:
 
 def ingest(
     db: Session,
-    data: LeadInput,
+    data: InquiryInput,
     source: str,
     event_id: str | None = None,
     *,
@@ -111,7 +112,7 @@ def ingest(
     elif found:
         outcome, lead_id = "duplicate", found[0]
     else:
-        fields = data.model_dump(exclude={"event_id"})
+        fields = data.model_dump(exclude={"event_id", "follow_up_at"})
         lead = Lead(
             **fields,
             source=source,
@@ -122,7 +123,7 @@ def ingest(
         db.add(lead)
         db.flush()
         activity(db, lead, "created", now)
-        assign(db, lead, now)
+        _assign_next_owner(db, lead, now)
         outcome, lead_id = "created", lead.id
     if outcome == "duplicate" and enrich_duplicates:
         lead = db.get_one(Lead, lead_id)
@@ -146,16 +147,74 @@ def ingest(
     return IntakeResult(outcome, lead_id, conflicts)
 
 
-def overdue(lead: Lead, now: datetime) -> bool:
-    return bool(
-        (lead.stage == "new" and lead.created_at + timedelta(hours=24) <= now)
-        or (lead.stage in OPEN_STAGES and lead.follow_up_at and lead.follow_up_at <= now)
-    )
+@dataclass
+class EditConflict:
+    outcome: str
+    lead_id: int | None
+    conflict_ids: list[int]
+
+
+def update_lead(db: Session, identifier: int, data: LeadInput) -> LeadView | EditConflict | None:
+    workspace_lock(db)
+    lead = db.get(Lead, identifier)
+    if lead is None:
+        return None
+
+    now = clock(db)
+    found = matches(db, data)
+    if any(match != identifier for match in found):
+        conflict_ids = found if len(found) > 1 else []
+        outcome = "conflict" if conflict_ids else "duplicate"
+        db.add(
+            SourceEvent(
+                source="manual",
+                lead_id=identifier,
+                outcome=outcome,
+                conflict_ids=conflict_ids,
+                created_at=now,
+            )
+        )
+        return EditConflict(outcome, None if conflict_ids else found[0], conflict_ids)
+
+    changes = data.model_dump(exclude={"follow_up_at"})
+    if any(getattr(lead, key) != value for key, value in changes.items()):
+        for key, value in changes.items():
+            setattr(lead, key, value)
+        lead.category = categorize(lead.inquiry, db.get_one(Workspace, 1).rules)
+        activity(db, lead, "edited", now)
+    return lead_view(lead, now)
+
+
+def change_stage(db: Session, identifier: int, stage: Stage) -> LeadView | None:
+    workspace_lock(db)
+    lead = db.get(Lead, identifier)
+    if lead is None:
+        return None
+
+    now = clock(db)
+    if stage != lead.stage:
+        previous = lead.stage
+        lead.stage = stage
+        activity(db, lead, "stage", now, previous)
+        cancel_obsolete(db, lead)
+    return lead_view(lead, now)
+
+
+def assign_owner(db: Session, identifier: int) -> LeadView | None:
+    workspace_lock(db)
+    lead = db.get(Lead, identifier)
+    if lead is None:
+        return None
+
+    now = clock(db)
+    if lead.agent_id is None:
+        _assign_next_owner(db, lead, now)
+    return lead_view(lead, now)
 
 
 def lead_view(lead: Lead, now: datetime) -> LeadView:
     view = LeadView.model_validate(lead)
-    view.overdue = overdue(lead, now)
+    view.overdue = is_overdue(lead, now)
     return view
 
 
@@ -191,21 +250,31 @@ class Filters:
             )
 
 
-def list_leads(db: Session, filters: Filters, page: int, limit: int, sort: str):
+QueueView = Literal["all", "overdue", "unassigned"]
+
+
+def list_leads(
+    db: Session, filters: Filters, page: int, limit: int, sort: str, queue: QueueView | None = None
+):
+    now = clock(db)
     conditions = list(filters.conditions())
+    overdue = overdue_condition(now)
+    unassigned = Lead.agent_id.is_(None)
+    if queue == "overdue":
+        conditions.append(overdue)
+    if queue == "unassigned":
+        conditions.append(unassigned)
     orders = {
         "newest": Lead.created_at.desc(),
         "oldest": Lead.created_at.asc(),
         "name": func.lower(Lead.name).asc(),
         "stage": case({stage: index for index, stage in enumerate(STAGES)}, value=Lead.stage),
     }
+    order = [orders[sort], Lead.id.desc()]
+    if queue is not None:
+        order = [overdue.desc(), unassigned.desc(), *order]
     count = db.scalar(select(func.count()).select_from(Lead).where(*conditions))
     records = db.scalars(
-        select(Lead)
-        .where(*conditions)
-        .order_by(orders[sort], Lead.id.desc())
-        .limit(limit)
-        .offset((page - 1) * limit)
+        select(Lead).where(*conditions).order_by(*order).limit(limit).offset((page - 1) * limit)
     )
-    now = clock(db)
     return {"items": [lead_view(lead, now) for lead in records], "total": count}

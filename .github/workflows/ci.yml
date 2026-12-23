@@ -33,11 +33,10 @@ jobs:
           npm run typecheck
           npm run lint
           npx playwright install --with-deps chromium
-      - name: Check sanitized workflow templates
+      - name: Verify workflow reconciliation and reporting
         run: |
-          node n8n/tests/workflows.mjs
-          node n8n/scripts/workflows.mjs
-          git diff --exit-code -- n8n/workflows
+          docker run --rm --network none -v "${PWD}/n8n:/opt/leadflow-n8n:ro" --entrypoint node docker.n8n.io/n8nio/n8n:2.49.9 /opt/leadflow-n8n/tests/reconciliation.mjs
+          docker run --rm --network none -v "${PWD}/n8n:/opt/leadflow-n8n:ro" --entrypoint node docker.n8n.io/n8nio/n8n:2.49.9 /opt/leadflow-n8n/tests/report.mjs
       - name: Build and start the Compose stack
         run: |
           docker compose config --quiet

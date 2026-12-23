@@ -1,42 +1,13 @@
-# LeadFlow architecture
+# Architecture
 
-Next.js serves the English and Arabic workspace and forwards same-origin `/api/*` requests to FastAPI. Web forms, CSV and direct webhooks use the same domain rules. The optional n8n profile sends partner inquiries and scheduled operator work to a dedicated authenticated integration API. [System diagram](../README.md#architecture)
+Next.js renders the workspace in English and Arabic. Requests to `/api/*` pass through a same-origin rewrite to FastAPI. TanStack Query fetches and refreshes persisted data. React Hook Form and Zod handle form input. Pipeline shows the Follow-up Queue beside the selected lead on desktop and opens a focused lead view on mobile. Its native stage selector shares the save and refresh flow with the full lead record. The API applies queue filters and overdue-first ordering before pagination.
 
-## Durable workspace state
+FastAPI validates each request with Pydantic. The form, CSV and webhook all call the same intake service. The service normalizes contact data, looks for a match on either contact field, records conflicts, classifies new inquiries and rotates across active agents. A duplicate with one matching contact can fill an empty contact field, preserving the existing owner and inquiry. A PostgreSQL transaction saves the lead, source event, activity history, round-robin cursor and assignment message together. A workspace advisory lock serializes contact writes and round-robin updates. Unique indexes enforce contact and webhook event identity. CSV rows commit independently. Reviewing a conflict preserves both records for manual review.
 
-| PostgreSQL records | Responsibility |
-| --- | --- |
-| `workspace`, `agents` | Routing rules, rotation cursor, demo-clock offset and assignment roster |
-| `leads`, `source_events` | Normalized contacts, inquiries, stages, owners, replay fingerprints and conflict records |
-| `activities` | Lead creation, assignment, stage and follow-up history |
-| `notifications`, `delivery_attempts` | CRM email outbox, send results and delivery history |
-| `sales_reports` | Collected metrics, recipient and period claims, localized content and delivery state |
+Compose runs one APScheduler process with a PostgreSQL session lock. It queues a one-time reminder for an assigned lead that is still New at least 24 hours after creation. Unassigned leads remain visible in the queue and can be assigned from the detail screen once an agent is active. Notification keys keep each assignment and 24-hour reminder unique. An SMTP error records a failed attempt and leaves the original message available for retry. The worker locks a delivery row while sending. Mailpit ignores repeat Message-IDs, including if SMTP accepted a message before the worker could commit its delivery status.
 
-Alembic migrates PostgreSQL on API startup. LeadFlow stores timestamps in UTC and builds daily report boundaries from the configured time zone. The dashboard filters by source, owner and UTC creation dates. Conversion is Won leads divided by all leads in the selected scope.
+All stored timestamps use UTC. The workspace applies the source, owner and inclusive UTC creation-date filters to the same set of leads for totals, overdue counts and win rate. An empty denominator displays a dash. The workspace and daily sales report count a lead as overdue when it is still New at least 24 hours after creation, including leads awaiting assignment.
 
-## Intake, matching and assignment
+Obsolete unsent reminders are marked cancelled, preserving any earlier failed attempts. Delivery rechecks the lead's current stage, age and ownership under the workspace lock before sending. The scheduler waits for PostgreSQL during startup and acquires its lock when the connection is ready. A scheduler that loses its PostgreSQL connection exits so Docker can restart it and acquire a fresh lock.
 
-1. FastAPI validates a name and a contact method. It trims and lowercases email and normalizes international phone numbers. A duplicate may fill missing contact information on the existing lead. When two contact fields identify two different leads, the conflict queue preserves both for review.
-2. A source event ID identifies a webhook replay. n8n intake also checks a fingerprint of the normalized payload and rejects changed payloads that reuse an event ID.
-3. Editable keywords classify inquiries as sales, rental or other. A persistent cursor rotates assignments among active agents and keeps leads without an available agent in the assignment queue.
-4. Database constraints and a transaction lock protect contact writes and cursor updates. The lead, event, activity and assignment outbox commit together. CSV imports commit each row independently so valid rows survive invalid ones.
-
-## Background processing and ownership
-
-| Work | Standard mode | Automation mode |
-| --- | --- | --- |
-| Untouched New lead reminder | APScheduler scans and queues eligible leads | n8n scans and asks FastAPI to recheck and claim each reminder |
-| Explicitly scheduled follow-up for an open lead | APScheduler | APScheduler |
-| Assignment, reminder and report SMTP delivery | LeadFlow outbox | LeadFlow outbox |
-| Daily management report | — | n8n triggers collection and delivery through FastAPI |
-| Technical workflow alerts | — | n8n sends a short execution reference directly to Mailpit |
-
-The scheduler holds a PostgreSQL session lock to prevent parallel workers. When n8n owns the untouched-New scan, the built-in scan is disabled and the integration checks ownership before accepting reminder claims. The worker rechecks state at delivery. Moving a lead out of New cancels an unsent reminder. An eligible lead that reopens can reuse the cancelled record.
-
-n8n persists its published workflows, encrypted credentials and configured execution history in a dedicated local volume. It shares a Compose network with FastAPI and Mailpit. PostgreSQL stays on the core network. The optional read-only n8n API key supplies publication and execution summaries to the Automation screen.
-
-## Delivery and recovery
-
-LeadFlow locks an outbox item while delivering. Assignment and reminder SMTP failures are visible in Notifications and can be retried after Mailpit recovers. Reports retry automatically up to three total attempts, and an operator can retry an exhausted report by ID. Mailpit uses stable Message-IDs to deduplicate local SMTP submissions.
-
-The intake workflow retries temporary HTTP failures once and reuses the event ID. The controls pass only report options to business workflows, and intake and operator runs discard saved execution payloads. An API outage can trigger the technical alert and a retryable response. After recovery, the same event can safely be resubmitted. [Automation recovery and API contracts](../n8n/README.md#failures-and-recovery)
+PostgreSQL and Mailpit data persist in named volumes. The demo serves one local sales team and uses a simulated inbox.

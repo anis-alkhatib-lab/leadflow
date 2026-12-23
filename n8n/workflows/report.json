@@ -21,7 +21,7 @@
     },
     {
       "parameters": {
-        "content": "## 2 · Retrieve actual sales activity\nRead daily transitions, live pipeline state and cumulative conversion from LeadFlow.",
+        "content": "## 2 · Resolve the day or load a preview\nDelivery requests the local day from LeadFlow. Preview loads the report metrics.",
         "width": 1170,
         "height": 500,
         "color": 5
@@ -32,12 +32,12 @@
         605,
         -290
       ],
-      "id": "a6c11a6a-82d7-4e5f-af6b-252d99ae2f66",
-      "name": "Reporting metrics"
+      "id": "811e1110-afc9-40d5-a0df-f5957aad3913",
+      "name": "Report data"
     },
     {
       "parameters": {
-        "content": "## 3 · Queue management email\nPreview runs stop after loading KPIs. Delivery runs claim one HTML report per period and recipient.",
+        "content": "## 3 · Queue management email\nDelivery sends the same resolved day on every attempt. LeadFlow stores one report per period and recipient.",
         "width": 1520,
         "height": 550,
         "color": 6
@@ -112,7 +112,7 @@
     {
       "parameters": {
         "method": "GET",
-        "url": "={{ 'http://api:8000/integrations/n8n' + ('/reports/daily' + ($('Read reporting options').first().json.day ? '?day=' + encodeURIComponent($('Read reporting options').first().json.day) : '')) }}",
+        "url": "={{ 'http://api:8000/integrations/n8n' + ((() => {\n    const { day, preview } = $('Read reporting options').first().json;\n    return (preview ? '/reports/daily' : '/reports/daily/period') + (day ? '?day=' + encodeURIComponent(day) : '');\n  })()) }}",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "options": {
@@ -132,8 +132,8 @@
         672,
         64
       ],
-      "id": "e83b2c0e-6131-4579-ac8e-1aad4947411c",
-      "name": "Load sales metrics",
+      "id": "fe8d825e-0de0-45ab-aa19-7dd792b9cb5d",
+      "name": "Load report data",
       "onError": "continueRegularOutput"
     },
     {
@@ -167,8 +167,8 @@
         896,
         64
       ],
-      "id": "c2bfe95f-8e4b-44d8-a2a6-2b3657e364a9",
-      "name": "Retry metrics request?"
+      "id": "f0ee1e2c-41c0-4b4b-a833-2317005859e5",
+      "name": "Retry report data request?"
     },
     {
       "parameters": {
@@ -181,13 +181,13 @@
         1120,
         -96
       ],
-      "id": "c1070c54-d66d-44b2-aff3-d8332216ed63",
-      "name": "Pause before metrics request retry"
+      "id": "c50c2ac4-3ce8-4162-a978-2ec1d96d902c",
+      "name": "Pause before report data request retry"
     },
     {
       "parameters": {
         "method": "GET",
-        "url": "={{ 'http://api:8000/integrations/n8n' + ('/reports/daily' + ($('Read reporting options').first().json.day ? '?day=' + encodeURIComponent($('Read reporting options').first().json.day) : '')) }}",
+        "url": "={{ 'http://api:8000/integrations/n8n' + ((() => {\n    const { day, preview } = $('Read reporting options').first().json;\n    return (preview ? '/reports/daily' : '/reports/daily/period') + (day ? '?day=' + encodeURIComponent(day) : '');\n  })()) }}",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "options": {
@@ -207,8 +207,8 @@
         1344,
         -96
       ],
-      "id": "e8c83387-b238-44b5-a2af-66b87f657f2b",
-      "name": "Retry metrics request once",
+      "id": "8f83e931-3674-4df7-a276-a6c10360d482",
+      "name": "Retry report data request once",
       "onError": "continueRegularOutput"
     },
     {
@@ -242,12 +242,12 @@
         1584,
         64
       ],
-      "id": "dd577ff4-0293-4f80-acdb-bc7d139bd97b",
-      "name": "Sales metrics available?"
+      "id": "79dce6fb-96ee-48d0-a429-8089c8b82e95",
+      "name": "Report data available?"
     },
     {
       "parameters": {
-        "errorMessage": "LeadFlow sales metrics request failed"
+        "errorMessage": "LeadFlow report data request failed"
       },
       "type": "n8n-nodes-base.stopAndError",
       "typeVersion": 1,
@@ -255,8 +255,8 @@
         1808,
         352
       ],
-      "id": "94c4c972-a420-4a72-a274-52721b9c526c",
-      "name": "LeadFlow sales metrics request failed"
+      "id": "4c91017f-07e9-49fc-a0db-f41d7b2606c1",
+      "name": "LeadFlow report data request failed"
     },
     {
       "parameters": {
@@ -311,7 +311,7 @@
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ ({ day: $('Sales metrics available?').first().json.body.period.day, language: $('Read reporting options').first().json.language }) }}",
+        "jsonBody": "={{ ({ day: $('Report data available?').first().json.body.day, language: $('Read reporting options').first().json.language }) }}",
         "options": {
           "timeout": 3500,
           "response": {
@@ -389,7 +389,7 @@
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ ({ day: $('Sales metrics available?').first().json.body.period.day, language: $('Read reporting options').first().json.language }) }}",
+        "jsonBody": "={{ ({ day: $('Report data available?').first().json.body.day, language: $('Read reporting options').first().json.language }) }}",
         "options": {
           "timeout": 3500,
           "response": {
@@ -508,65 +508,65 @@
       "main": [
         [
           {
-            "node": "Load sales metrics",
+            "node": "Load report data",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Load sales metrics": {
+    "Load report data": {
       "main": [
         [
           {
-            "node": "Retry metrics request?",
+            "node": "Retry report data request?",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Retry metrics request?": {
+    "Retry report data request?": {
       "main": [
         [
           {
-            "node": "Pause before metrics request retry",
+            "node": "Pause before report data request retry",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "Sales metrics available?",
+            "node": "Report data available?",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Pause before metrics request retry": {
+    "Pause before report data request retry": {
       "main": [
         [
           {
-            "node": "Retry metrics request once",
+            "node": "Retry report data request once",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Retry metrics request once": {
+    "Retry report data request once": {
       "main": [
         [
           {
-            "node": "Sales metrics available?",
+            "node": "Report data available?",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Sales metrics available?": {
+    "Report data available?": {
       "main": [
         [
           {
@@ -577,7 +577,7 @@
         ],
         [
           {
-            "node": "LeadFlow sales metrics request failed",
+            "node": "LeadFlow report data request failed",
             "type": "main",
             "index": 0
           }

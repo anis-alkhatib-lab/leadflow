@@ -329,40 +329,6 @@
     },
     {
       "parameters": {
-        "conditions": {
-          "options": {
-            "caseSensitive": true,
-            "leftValue": "",
-            "typeValidation": "strict",
-            "version": 2
-          },
-          "conditions": [
-            {
-              "id": "a",
-              "leftValue": "={{ $json.statusCode === 201 }}",
-              "rightValue": "",
-              "operator": {
-                "type": "boolean",
-                "operation": "true",
-                "singleValue": true
-              }
-            }
-          ],
-          "combinator": "and"
-        },
-        "options": {}
-      },
-      "type": "n8n-nodes-base.if",
-      "typeVersion": 2.2,
-      "position": [
-        2032,
-        0
-      ],
-      "id": "401c447a-9aeb-40c1-a971-298dc59abe2e",
-      "name": "New lead created?"
-    },
-    {
-      "parameters": {
         "respondWith": "json",
         "responseBody": "={{ $json.body }}",
         "options": {
@@ -372,79 +338,11 @@
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.4,
       "position": [
-        2256,
-        148
-      ],
-      "id": "db6823aa-f44e-4af8-a446-b233666c792e",
-      "name": "Return replay, match or conflict"
-    },
-    {
-      "parameters": {
-        "conditions": {
-          "options": {
-            "caseSensitive": true,
-            "leftValue": "",
-            "typeValidation": "strict",
-            "version": 2
-          },
-          "conditions": [
-            {
-              "id": "a",
-              "leftValue": "={{ $json.body.assignment.status === 'assigned' }}",
-              "rightValue": "",
-              "operator": {
-                "type": "boolean",
-                "operation": "true",
-                "singleValue": true
-              }
-            }
-          ],
-          "combinator": "and"
-        },
-        "options": {}
-      },
-      "type": "n8n-nodes-base.if",
-      "typeVersion": 2.2,
-      "position": [
-        2256,
+        2032,
         0
       ],
-      "id": "600ce48a-9835-4072-a2b7-5ad12e080a72",
-      "name": "Owner assigned?"
-    },
-    {
-      "parameters": {
-        "respondWith": "json",
-        "responseBody": "={{ $json.body }}",
-        "options": {
-          "responseCode": 201
-        }
-      },
-      "type": "n8n-nodes-base.respondToWebhook",
-      "typeVersion": 1.4,
-      "position": [
-        2480,
-        -160
-      ],
-      "id": "de8295da-2e9e-4ace-af5c-54f218150fac",
-      "name": "Return assigned lead and email status"
-    },
-    {
-      "parameters": {
-        "respondWith": "json",
-        "responseBody": "={{ $json.body }}",
-        "options": {
-          "responseCode": 201
-        }
-      },
-      "type": "n8n-nodes-base.respondToWebhook",
-      "typeVersion": 1.4,
-      "position": [
-        2480,
-        0
-      ],
-      "id": "ba26c292-f6c4-4287-abb6-6cda507f86ef",
-      "name": "Return lead in assignment queue"
+      "id": "dec59227-6a34-4311-a312-2d432a30bdc3",
+      "name": "Return LeadFlow result"
     },
     {
       "parameters": {
@@ -609,43 +507,7 @@
         ],
         [
           {
-            "node": "New lead created?",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "New lead created?": {
-      "main": [
-        [
-          {
-            "node": "Owner assigned?",
-            "type": "main",
-            "index": 0
-          }
-        ],
-        [
-          {
-            "node": "Return replay, match or conflict",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Owner assigned?": {
-      "main": [
-        [
-          {
-            "node": "Return assigned lead and email status",
-            "type": "main",
-            "index": 0
-          }
-        ],
-        [
-          {
-            "node": "Return lead in assignment queue",
+            "node": "Return LeadFlow result",
             "type": "main",
             "index": 0
           }

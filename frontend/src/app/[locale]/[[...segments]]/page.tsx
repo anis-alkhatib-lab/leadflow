@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { Dashboard } from "@/components/dashboard";
-import { Imports, Webhooks } from "@/components/intake-tools";
+import { Intake } from "@/components/intake-tools";
 import { LeadDetailsScreen } from "@/components/lead-details";
 import { LeadList } from "@/components/lead-list";
 import { NotificationHistory } from "@/components/notification-history";
@@ -8,8 +8,8 @@ import { Pipeline } from "@/components/pipeline";
 import { Agents, Automation } from "@/components/team-settings";
 
 const routes = {
-  leads: LeadList, pipeline: Pipeline, imports: Imports, agents: Agents,
-  automation: Automation, notifications: NotificationHistory, webhooks: Webhooks,
+  leads: LeadList, pipeline: Pipeline, imports: Intake, agents: Agents,
+  automation: Automation, notifications: NotificationHistory,
 };
 
 export default async function Page({ params }: { params: Promise<{ segments?: string[] }> }) {

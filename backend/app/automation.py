@@ -1,29 +1,26 @@
 import json
 from dataclasses import asdict
-from datetime import date, timedelta
-from hashlib import sha256
+from datetime import date
 from hmac import compare_digest
 from typing import Annotated
 from urllib.error import URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Response
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 
-from app.db import Db, clock, settings, utc_now, workspace_lock
+from app.db import Db, settings, utc_now, workspace_lock
 from app.leads import ingest
 from app.models import Lead, Notification, SalesReport
-from app.notifications import queue_reminder, reminder_candidates
+from app.partner_replay import PartnerWebhookInput
 from app.report_email import render_report
-from app.reporting import daily_sales, report_period
-from app.schemas import Language, WebhookInput
+from app.reporting import daily_sales, resolve_report_period
+from app.schemas import Language
 
 WORKFLOWS = {
     "intake": "LFIntakeV1",
-    "followUp": "LFFollowupV1",
     "dailyReport": "LFDailyReportV1",
 }
 
@@ -40,8 +37,7 @@ operator_router = APIRouter(tags=["local workspace"])
 
 
 @router.post("/intake")
-def intake(payload: WebhookInput, db: Db, response: Response):
-    fingerprint = sha256(payload.model_dump_json(exclude={"event_id"}).encode()).hexdigest()
+def intake(payload: PartnerWebhookInput, db: Db, response: Response):
     with db.begin():
         result = ingest(
             db,
@@ -49,7 +45,7 @@ def intake(payload: WebhookInput, db: Db, response: Response):
             "webhook",
             payload.event_id,
             enrich_duplicates=False,
-            request_fingerprint=fingerprint,
+            request_fingerprint=payload.fingerprint(),
         )
         lead = db.get(Lead, result.lead_id) if result.lead_id else None
         notification = (
@@ -81,79 +77,20 @@ def intake(payload: WebhookInput, db: Db, response: Response):
     return details
 
 
-def require_n8n_owner():
-    if settings.reminder_owner != "n8n":
-        raise HTTPException(409, "leadflow_owns_reminders")
-
-
-@router.get("/reminders", dependencies=[Depends(require_n8n_owner)])
-def reminders(
-    db: Db, after: Annotated[int, Query(ge=0)] = 0, limit: Annotated[int, Query(ge=1, le=100)] = 50
-):
-    records = list(
-        db.scalars(
-            reminder_candidates(clock(db), settings.reminder_minutes)
-            .where(Lead.id > after)
-            .order_by(Lead.id)
-            .limit(limit + 1)
-        )
-    )
-    return {
-        "items": [
-            {"id": lead.id, "assigned": lead.agent_id is not None} for lead in records[:limit]
-        ],
-        "next_after": records[limit - 1].id if len(records) > limit else None,
-    }
-
-
-@router.post("/reminders/{lead_id}", dependencies=[Depends(require_n8n_owner)])
-def dispatch_reminder(lead_id: int, db: Db):
-    with db.begin():
-        workspace_lock(db)
-        existing = db.scalar(
-            select(Notification).where(
-                Notification.lead_id == lead_id,
-                Notification.kind == "reminder",
-                Notification.status != "cancelled",
-            )
-        )
-        if existing:
-            return {"outcome": "already_queued", "id": existing.id, "status": existing.status}
-        now = clock(db)
-        lead = db.scalar(
-            reminder_candidates(now, settings.reminder_minutes).where(Lead.id == lead_id)
-        )
-        if lead is None:
-            return {"outcome": "ineligible"}
-        if lead.agent_id is None:
-            return {"outcome": "unassigned"}
-        notification = queue_reminder(db, lead, now)
-        db.flush()
-        return {"outcome": "queued", "id": notification.id, "status": notification.status}
-
-
 class ReportRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     day: date | None = None
     language: Language | None = None
 
 
-def report_context(day: date | None):
-    try:
-        zone = ZoneInfo(settings.report_timezone)
-    except ZoneInfoNotFoundError as exc:
-        raise HTTPException(503, "invalid_report_timezone_configuration") from exc
-    today = utc_now().astimezone(zone).date()
-    if day is not None:
-        earliest = date(2000, 1, 1) if settings.demo_mode else today - timedelta(days=2)
-        if not earliest <= day < today:
-            raise HTTPException(422, "invalid_report_day")
-    return day or today - timedelta(days=1), zone
+@router.get("/reports/daily/period")
+def resolve_daily_report(day: date | None = None):
+    return resolve_report_period(day, utc_now()).metadata()
 
 
 @router.get("/reports/daily")
 def report_preview(db: Db, day: date | None = None):
-    return daily_sales(db, *report_context(day))
+    return daily_sales(db, resolve_report_period(day, utc_now()))
 
 
 def report_status(report: SalesReport):
@@ -168,30 +105,29 @@ def report_status(report: SalesReport):
 
 @router.post("/reports/daily", status_code=202)
 def queue_report(payload: ReportRequest, db: Db, response: Response):
-    day, zone = report_context(payload.day)
+    period = resolve_report_period(payload.day, utc_now())
     if payload.language and not settings.demo_mode:
         raise HTTPException(422, "report_language_override_disabled")
-    start, end = report_period(day, zone)
     recipient = settings.report_recipient.lower()
     with db.begin():
         workspace_lock(db)
         existing = db.scalar(
             select(SalesReport).where(
-                SalesReport.period_start == start,
-                SalesReport.period_end == end,
+                SalesReport.period_start == period.start,
+                SalesReport.period_end == period.end,
                 SalesReport.recipient == recipient,
             )
         )
         if existing:
             response.status_code = 200
             return {"outcome": "already_queued", **report_status(existing)}
-        metrics = daily_sales(db, day, zone)
+        metrics = daily_sales(db, period)
         subject, body = render_report(metrics, payload.language or settings.report_language)
         now = utc_now()
         report = SalesReport(
-            period_start=start,
-            period_end=end,
-            local_day=day,
+            period_start=period.start,
+            period_end=period.end,
+            local_day=period.day,
             recipient=recipient,
             subject=subject,
             body=body,
@@ -262,6 +198,5 @@ def n8n_status():
     return {
         "available": available,
         "editor_url": settings.n8n_editor_url if available else None,
-        "reminder_owner": settings.reminder_owner,
         "workflows": workflows,
     }

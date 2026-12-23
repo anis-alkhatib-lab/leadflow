@@ -6,19 +6,17 @@ from sqlalchemy import exists, select, text
 from sqlalchemy.orm import Session
 
 from app.db import SessionLocal, clock, settings, utc_now, workspace_lock
-from app.models import OPEN_STAGES, DeliveryAttempt, Lead, Notification, SalesReport
+from app.models import DeliveryAttempt, Lead, Notification, SalesReport
+from app.overdue import NEW_STAGE, is_overdue, overdue_condition
 
 
-def notification_is_current(notification: Notification, lead: Lead) -> bool:
-    if notification.kind == "reminder":
-        return lead.stage == "new"
-    if notification.kind == "follow_up":
-        return (
-            lead.stage in OPEN_STAGES
-            and lead.follow_up_at is not None
-            and notification.occurrence == lead.follow_up_at.isoformat()
-        )
-    return True
+def _cancel_if_obsolete(notification: Notification, lead: Lead) -> bool:
+    if notification.kind == "follow_up" or (
+        notification.kind == "reminder" and (lead.stage != NEW_STAGE or lead.agent_id is None)
+    ):
+        notification.status = "cancelled"
+        return True
+    return False
 
 
 def cancel_obsolete(db: Session, lead: Lead) -> None:
@@ -32,23 +30,31 @@ def cancel_obsolete(db: Session, lead: Lead) -> None:
         .with_for_update()
     )
     for notification in notifications:
-        if not notification_is_current(notification, lead):
-            notification.status = "cancelled"
+        _cancel_if_obsolete(notification, lead)
 
 
-def queue_notification(db: Session, lead: Lead, kind: str, now: datetime, occurrence: str = ""):
+def retry_delivery(db: Session, identifier: int) -> str | None:
+    workspace_lock(db)
+    row = db.scalar(select(Notification).where(Notification.id == identifier).with_for_update())
+    if row is None:
+        return None
+    if row.status == "failed" and not _cancel_if_obsolete(row, db.get_one(Lead, row.lead_id)):
+        row.status = "pending"
+    return row.status
+
+
+def queue_notification(db: Session, lead: Lead, kind: str, now: datetime):
     if not lead.agent:
         return
     labels = {
         "assignment": ("New lead assigned", "تم تعيين عميل محتمل"),
         "reminder": ("24-hour lead reminder", "تذكير بعميل محتمل بعد ٢٤ ساعة"),
-        "follow_up": ("Scheduled follow-up", "موعد متابعة مجدول"),
     }
     title = labels[kind][lead.locale == "ar"]
     notification = Notification(
         lead_id=lead.id,
         kind=kind,
-        occurrence=occurrence,
+        occurrence="",
         recipient=lead.agent.email,
         subject=f"{title} · {lead.name}",
         created_at=now,
@@ -58,15 +64,13 @@ def queue_notification(db: Session, lead: Lead, kind: str, now: datetime, occurr
     return notification
 
 
-def reminder_candidates(now: datetime, minutes: int):
+def reminder_candidates(now: datetime):
     has_reminder = exists().where(
         Notification.lead_id == Lead.id,
         Notification.kind == "reminder",
         Notification.status != "cancelled",
     )
-    return select(Lead).where(
-        Lead.stage == "new", Lead.created_at <= now - timedelta(minutes=minutes), ~has_reminder
-    )
+    return select(Lead).where(overdue_condition(now), ~has_reminder)
 
 
 def queue_reminder(db: Session, lead: Lead, now: datetime):
@@ -86,36 +90,9 @@ def queue_reminder(db: Session, lead: Lead, now: datetime):
 
 
 def queue_due(db: Session, now: datetime):
-    if settings.reminder_owner == "leadflow":
-        new_leads = db.scalars(reminder_candidates(now, 1440).where(Lead.agent_id.is_not(None)))
-        for lead in new_leads:
-            queue_reminder(db, lead, now)
-
-    scheduled = list(
-        db.scalars(
-            select(Lead).where(
-                Lead.stage.in_(OPEN_STAGES),
-                Lead.agent_id.is_not(None),
-                Lead.follow_up_at <= now,
-            )
-        )
-    )
-    existing = {
-        (notification.lead_id, notification.occurrence): notification
-        for notification in db.scalars(
-            select(Notification).where(
-                Notification.kind == "follow_up",
-                Notification.lead_id.in_([lead.id for lead in scheduled]),
-            )
-        )
-    }
-    for lead in scheduled:
-        occurrence = lead.follow_up_at.isoformat()
-        notification = existing.get((lead.id, occurrence))
-        if notification is None:
-            queue_notification(db, lead, "follow_up", now, occurrence)
-        elif notification.status == "cancelled":
-            notification.status = "pending"
+    new_leads = db.scalars(reminder_candidates(now).where(Lead.agent_id.is_not(None)))
+    for lead in new_leads:
+        queue_reminder(db, lead, now)
 
 
 def send_message(notification: Notification | SalesReport):
@@ -139,7 +116,7 @@ def send_message(notification: Notification | SalesReport):
         smtp.close()
 
 
-def deliver_pending(db: Session, now: datetime, send=send_message, batch: int = 100):
+def deliver_pending(db: Session, now: datetime | None, send=send_message, batch: int = 100):
     pending = list(
         db.scalars(
             select(Notification.id)
@@ -163,13 +140,11 @@ def deliver_pending(db: Session, now: datetime, send=send_message, batch: int = 
             if row is None:
                 continue
             lead = db.get_one(Lead, row.lead_id)
-            if not notification_is_current(row, lead):
-                row.status = "cancelled"
+            if _cancel_if_obsolete(row, lead):
                 continue
-            if row.kind == "reminder":
-                minutes = settings.reminder_minutes if settings.reminder_owner == "n8n" else 1440
-                if lead.created_at > now - timedelta(minutes=minutes):
-                    continue
+            delivery_time = now or clock(db)
+            if row.kind == "reminder" and not is_overdue(lead, delivery_time):
+                continue
             row.attempts += 1
             try:
                 send(row)
@@ -179,13 +154,13 @@ def deliver_pending(db: Session, now: datetime, send=send_message, batch: int = 
             else:
                 row.status = "sent"
                 row.last_error = None
-                row.sent_at = now
+                row.sent_at = delivery_time
             db.add(
                 DeliveryAttempt(
                     notification_id=row.id,
                     status=row.status,
                     error=row.last_error,
-                    created_at=now,
+                    created_at=delivery_time,
                 )
             )
 
@@ -224,9 +199,8 @@ def run_tick(now: datetime | None = None, session_factory=SessionLocal, send=sen
     with session_factory() as db:
         with db.begin():
             workspace_lock(db)
-            effective_time = now or clock(db)
-            queue_due(db, effective_time)
-        deliver_pending(db, effective_time, send=send)
+            queue_due(db, now or clock(db))
+        deliver_pending(db, now, send=send)
         deliver_reports(db, send=send)
 
 

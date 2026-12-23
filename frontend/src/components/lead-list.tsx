@@ -4,59 +4,13 @@ import { Search } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useSearchParams } from "next/navigation";
 import { useDeferredValue, useState } from "react";
-import { queryString, useApi } from "@/lib/api";
-import { normalizeDateInput } from "@/lib/date-input";
-import { categories, sources, stages, type Agent, type Lead, type Page } from "@/lib/types";
+import { useApi } from "@/lib/api";
+import { initialLeadFilters, initialLeadListFilters, leadListPath } from "@/lib/lead-filters";
+import { categories, stages, type Lead, type Page } from "@/lib/types";
 import { Avatar, Badge, Empty, ErrorState, LeadLink, Loading, PageHeader, Pager, Select, Stamp } from "./common";
+import { FiltersBar } from "./lead-filters";
 import { NewLeadButton } from "./lead-form";
-import { Button } from "./ui/button";
-import { DateField } from "./ui/date-field";
 import { Input } from "./ui/input";
-
-export type LeadFilters = { source: string; agent: string; date_from: string; date_to: string };
-export const initialFilters: LeadFilters = { source: "", agent: "", date_from: "", date_to: "" };
-
-function DateFilter({ label, value, update }: { label: string; value: string; update: (date: string) => void }) {
-  const t = useTranslations();
-  const [draft, setDraft] = useState<string | null>(null);
-  const [touched, setTouched] = useState(false);
-  return <DateField label={label} value={draft ?? value}
-    error={touched && draft !== null ? t("invalidDateFormat") : undefined}
-    onBlur={() => setTouched(true)} onChange={(input) => {
-      const date = normalizeDateInput(input, false);
-      if (date === null) {
-        setDraft(input);
-      } else {
-        setDraft(null);
-        setTouched(false);
-        update(date);
-      }
-    }} />;
-}
-
-export function FiltersBar({ values, update, children, clear, dashboard }: {
-  values: LeadFilters; update: (values: LeadFilters) => void; children?: React.ReactNode;
-  clear: () => void; dashboard?: boolean;
-}) {
-  const t = useTranslations();
-  const [reset, setReset] = useState(0);
-  const agents = useApi<Agent[]>("/agents");
-  return <div className={`panel filters ${dashboard ? "dashboard-filters" : ""}`}>
-    {children}
-    <label><span>{t("source")}</span><Select value={values.source} onChange={(e) => update({ ...values, source: e.target.value })}>
-      <option value="">{t("allSources")}</option>
-      {sources.map((source) => <option value={source} key={source}>{t(source)}</option>)}
-    </Select></label>
-    <label><span>{t("owner")}</span><Select value={values.agent} onChange={(e) => update({ ...values, agent: e.target.value })}>
-      <option value="">{t("allOwners")}</option><option value="0">{t("unassigned")}</option>
-      {agents.data?.map((agent) => <option value={agent.id} key={agent.id}>{agent.name}</option>)}
-    </Select></label>
-    <DateFilter key={`from-${reset}`} label={t("from")} value={values.date_from} update={(date) => update({ ...values, date_from: date })} />
-    <DateFilter key={`to-${reset}`} label={t("to")} value={values.date_to} update={(date) => update({ ...values, date_to: date })} />
-    <Button variant="ghost" onClick={() => { setReset((version) => version + 1); clear(); }}>{t("clear")}</Button>
-    {agents.isError && <ErrorState error={agents.error} retry={() => void agents.refetch()} />}
-  </div>;
-}
 
 export function LeadTable({ rows, recent = false }: { rows: Lead[]; recent?: boolean }) {
   const t = useTranslations();
@@ -83,16 +37,16 @@ export function LeadTable({ rows, recent = false }: { rows: Lead[]; recent?: boo
 export function LeadList() {
   const t = useTranslations();
   const params = useSearchParams();
-  const [filters, setFilters] = useState<LeadFilters>({ ...initialFilters, agent: params.get("agent") ?? "" });
+  const [filters, setFilters] = useState(() => initialLeadListFilters(params.get("agent")));
   const [query, setQuery] = useState("");
   const deferred = useDeferredValue(query);
   const [stage, setStage] = useState("");
   const [category, setCategory] = useState("");
   const [sort, setSort] = useState("newest");
   const [page, setPage] = useState(1);
-  const result = useApi<Page<Lead>>(`/leads${queryString({ ...filters, q: deferred, stage, category, sort, page })}`);
+  const result = useApi<Page<Lead>>(leadListPath(filters, { q: deferred, stage, category, sort, page }));
   function clear() {
-    setPage(1); setFilters(initialFilters); setQuery(""); setStage(""); setCategory(""); setSort("newest");
+    setPage(1); setFilters(initialLeadFilters); setQuery(""); setStage(""); setCategory(""); setSort("newest");
   }
   return <>
     <PageHeader title={t("leads")} description={t("leadsText")} actions={<NewLeadButton />} />

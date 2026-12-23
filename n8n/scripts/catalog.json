@@ -1,0 +1,11 @@
+{
+  "control": {
+    "id": "LFControlV1",
+    "after": ["errors", "report"],
+    "calls": ["report"],
+    "webhookCredential": "operator"
+  },
+  "report": { "id": "LFDailyReportV1", "after": ["errors"] },
+  "intake": { "id": "LFIntakeV1", "after": ["errors"], "webhookCredential": "intake" },
+  "errors": { "id": "LFErrorsV1", "after": [] }
+}

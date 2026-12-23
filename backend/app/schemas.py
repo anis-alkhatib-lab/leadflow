@@ -67,7 +67,9 @@ def normalize_phone(value: str) -> str:
     return result
 
 
-class LeadInput(BaseModel):
+class InquiryInput(BaseModel):
+    """Shared normalized inquiry fields."""
+
     model_config = ConfigDict(extra="forbid")
     name: Name
     email: Email | None = None
@@ -80,7 +82,6 @@ class LeadInput(BaseModel):
         AfterValidator(no_null),
     ] = ""
     locale: Language = "en"
-    follow_up_at: AwareDatetime | None = None
 
     @field_validator("email", "phone", mode="before")
     @classmethod
@@ -96,11 +97,6 @@ class LeadInput(BaseModel):
             return normalize_phone(value)
         return None if isinstance(value, str) else value
 
-    @field_validator("follow_up_at")
-    @classmethod
-    def utc_follow_up(cls, value):
-        return value.astimezone(UTC) if value is not None else None
-
     @model_validator(mode="after")
     def require_contact(self):
         if not (self.email or self.phone):
@@ -108,12 +104,24 @@ class LeadInput(BaseModel):
         return self
 
 
+def utc_follow_up(value: datetime) -> datetime:
+    return value.astimezone(UTC)
+
+
+FollowUpTime = Annotated[AwareDatetime, AfterValidator(utc_follow_up)]
+ExternalEventId = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=160),
+    AfterValidator(single_line),
+]
+
+
+class LeadInput(InquiryInput):
+    follow_up_at: FollowUpTime | None = None
+
+
 class WebhookInput(LeadInput):
-    event_id: Annotated[
-        str,
-        StringConstraints(strip_whitespace=True, min_length=1, max_length=160),
-        AfterValidator(single_line),
-    ]
+    event_id: ExternalEventId
 
 
 class AgentInput(BaseModel):

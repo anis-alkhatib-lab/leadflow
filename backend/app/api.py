@@ -14,9 +14,19 @@ from app.automation import operator_router
 from app.automation import router as automation_router
 from app.db import Db, clock, settings, workspace_lock
 from app.imports import import_csv, validation_errors
-from app.leads import Filters, activity, assign, categorize, ingest, lead_view, list_leads, matches
+from app.leads import (
+    EditConflict,
+    Filters,
+    QueueView,
+    assign_owner,
+    change_stage,
+    ingest,
+    lead_view,
+    list_leads,
+    update_lead,
+)
 from app.models import Activity, Agent, DeliveryAttempt, Lead, Notification, SourceEvent, Workspace
-from app.notifications import cancel_obsolete, notification_is_current
+from app.notifications import retry_delivery
 from app.reporting import dashboard
 from app.schemas import (
     AgentInput,
@@ -78,8 +88,9 @@ def leads(
     page: Annotated[int, Query(ge=1)] = 1,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     sort: Literal["newest", "oldest", "name", "stage"] = "newest",
+    queue: QueueView | None = None,
 ):
-    return list_leads(db, selected, page, limit, sort)
+    return list_leads(db, selected, page, limit, sort, queue)
 
 
 @app.get("/leads/{identifier}")
@@ -104,64 +115,33 @@ def create_lead(payload: LeadInput, db: Db, response: Response):
 @app.put("/leads/{identifier}")
 def edit_lead(identifier: int, payload: LeadInput, db: Db, response: Response):
     with db.begin():
-        workspace_lock(db)
-        lead = get_record(db, Lead, identifier)
-        found = matches(db, payload)
-        if any(match != identifier for match in found):
-            response.status_code = 409
-            outcome = "conflict" if len(found) > 1 else "duplicate"
-            db.add(
-                SourceEvent(
-                    source="manual",
-                    lead_id=identifier,
-                    outcome=outcome,
-                    conflict_ids=found if len(found) > 1 else [],
-                    created_at=clock(db),
-                )
-            )
-            return {
-                "outcome": outcome,
-                "lead_id": found[0] if len(found) == 1 else None,
-                "conflict_ids": found if len(found) > 1 else [],
-            }
-        now = clock(db)
-        changes = payload.model_dump()
-        if any(getattr(lead, key) != value for key, value in changes.items()):
-            rescheduled = lead.follow_up_at != payload.follow_up_at
-            if rescheduled:
-                activity(db, lead, "follow_up", now)
-            for key, value in changes.items():
-                setattr(lead, key, value)
-            if rescheduled:
-                cancel_obsolete(db, lead)
-            lead.category = categorize(lead.inquiry, db.get_one(Workspace, 1).rules)
-            activity(db, lead, "edited", now)
-        return lead_view(lead, now)
+        result = update_lead(db, identifier, payload)
+    if result is None:
+        raise HTTPException(404, "not_found")
+    if isinstance(result, EditConflict):
+        response.status_code = 409
+        return asdict(result)
+    return result
 
 
 @app.patch("/leads/{identifier}/stage")
 def set_stage(identifier: int, payload: StageInput, db: Db):
     with db.begin():
-        workspace_lock(db)
-        lead = get_record(db, Lead, identifier)
-        now = clock(db)
-        if payload.stage != lead.stage:
-            previous = lead.stage
-            lead.stage = payload.stage
-            activity(db, lead, "stage", now, previous)
-            cancel_obsolete(db, lead)
-        return lead_view(lead, now)
+        lead = change_stage(db, identifier, payload.stage)
+    if lead is None:
+        raise HTTPException(404, "not_found")
+    return lead
 
 
 @app.post("/leads/{identifier}/assign")
 def assign_lead(identifier: int, db: Db):
     with db.begin():
-        workspace_lock(db)
-        lead = get_record(db, Lead, identifier)
-        now = clock(db)
-        if lead.agent_id is None and not assign(db, lead, now):
-            raise HTTPException(409, "no_active_agents")
-        return lead_view(lead, now)
+        lead = assign_owner(db, identifier)
+    if lead is None:
+        raise HTTPException(404, "not_found")
+    if lead.agent is None:
+        raise HTTPException(409, "no_active_agents")
+    return lead
 
 
 @app.post("/imports/csv")
@@ -331,13 +311,7 @@ def notification_attempts(identifier: int, db: Db):
 @app.post("/notifications/{identifier}/retry")
 def retry_notification(identifier: int, db: Db):
     with db.begin():
-        row = db.scalar(select(Notification).where(Notification.id == identifier).with_for_update())
-        if row is None:
+        status = retry_delivery(db, identifier)
+        if status is None:
             raise HTTPException(404, "not_found")
-        if row.status == "failed":
-            row.status = (
-                "pending"
-                if notification_is_current(row, db.get_one(Lead, row.lead_id))
-                else "cancelled"
-            )
-    return {"status": row.status}
+    return {"status": status}

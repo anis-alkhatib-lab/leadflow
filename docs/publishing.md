@@ -8,7 +8,7 @@ cd leadflow-publication
 git pull --ff-only origin main
 ```
 
-When reusing the publication clone, run only the pull. Copy reviewed source, migrations, lockfiles, public scripts, docs and screenshots into that checkout. If exporting an installed workflow, follow the [automation publication procedure](../n8n/README.md#publish-workflow-updates).
+When reusing the publication clone, run only the pull. Copy reviewed source, migrations, lockfiles, public scripts, docs and screenshots into that checkout. If exporting an installed workflow, follow the [automation publication procedure](../n8n/README.md).
 
 ```sh
 git status --short --ignored
@@ -19,7 +19,7 @@ git diff --cached --name-status
 git diff --cached
 ```
 
-Review the tracked tree and history for secrets and private files. Run the tests documented in the [main README](../README.md#run-locally) and [automation guide](../n8n/README.md#verification). Use the GitHub account's no-reply address for public commit metadata.
+Review the tracked tree and history for secrets and private files. Run the tests documented in the [main README](../docs/testing.md) and [automation guide](../n8n/README.md#verification-and-portfolio-handoff). Use the GitHub account's no-reply address for public commit metadata.
 
 ```sh
 git commit -m "Update LeadFlow portfolio"

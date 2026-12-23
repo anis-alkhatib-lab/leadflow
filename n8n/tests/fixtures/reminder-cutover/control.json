@@ -1,0 +1,183 @@
+{
+  "id": "LFControlV1",
+  "name": "LeadFlow Operator Controls",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Authenticated operator requests\nThe controls discard request headers and pass only the fields needed by each workflow. Business execution history stays on the called workflow.",
+        "width": 780,
+        "height": 495,
+        "color": 4
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -48,
+        -220
+      ],
+      "id": "2be5df29-bb7f-4863-a9ef-16112358c4eb",
+      "name": "Operator control instructions"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "leadflow/control/follow-up",
+        "authentication": "headerAuth",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        -40
+      ],
+      "id": "1bbbf5f0-0fcf-4239-a9b7-6ac4c60df442",
+      "name": "Accept follow-up request",
+      "webhookId": "1bbbf5f0-0fcf-4239-a9b7-6ac4c60df442"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "leadflow/control/report",
+        "authentication": "headerAuth",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        140
+      ],
+      "id": "e988b9b9-14af-4500-a90f-ad186ed4fb62",
+      "name": "Accept report request",
+      "webhookId": "e988b9b9-14af-4500-a90f-ad186ed4fb62"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "return { json: {} };"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        -40
+      ],
+      "id": "da3c4a3b-3dbe-45e3-a68d-de0932dbd351",
+      "name": "Discard follow-up request data"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const { day, language, preview } = $json.body ?? {};\nreturn { json: {\n  day: day == null ? null : typeof day === 'string' && /^\\d{4}-\\d{2}-\\d{2}$/.test(day) ? day : 'invalid',\n  language: language == null ? null : ['en', 'ar'].includes(language) ? language : 'invalid',\n  preview: preview === true,\n} };"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        140
+      ],
+      "id": "fd5c6612-0338-4018-a6f5-193f7bc942d1",
+      "name": "Allow only report options"
+    },
+    {
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "LFFollowupV1"
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        448,
+        -40
+      ],
+      "id": "7092109c-37fa-4f6d-a646-5a70d9c996fc",
+      "name": "Start follow-up workflow"
+    },
+    {
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "LFDailyReportV1"
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        448,
+        140
+      ],
+      "id": "94a356bd-5e31-401a-a2b7-4d810d8386fa",
+      "name": "Start reporting workflow"
+    }
+  ],
+  "connections": {
+    "Accept follow-up request": {
+      "main": [
+        [
+          {
+            "node": "Discard follow-up request data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Discard follow-up request data": {
+      "main": [
+        [
+          {
+            "node": "Start follow-up workflow",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Accept report request": {
+      "main": [
+        [
+          {
+            "node": "Allow only report options",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Allow only report options": {
+      "main": [
+        [
+          {
+            "node": "Start reporting workflow",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 300,
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false
+  }
+}

@@ -2,7 +2,7 @@
 
 import { CalendarDays } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
-import { useId, useRef, type Ref } from "react";
+import { useId, useRef } from "react";
 import { normalizeDateInput } from "@/lib/date-input";
 import { Input } from "./input";
 
@@ -11,31 +11,27 @@ interface DateFieldProps {
   value: string;
   onChange: (value: string) => void;
   onBlur?: () => void;
-  inputRef?: Ref<HTMLInputElement>;
-  withTime?: boolean;
   error?: string;
 }
 
 export function DateField({
-  label, value, onChange, onBlur, inputRef, withTime = false, error,
+  label, value, onChange, onBlur, error,
 }: DateFieldProps) {
   const t = useTranslations();
   const locale = useLocale();
   const id = useId();
   const picker = useRef<HTMLInputElement>(null);
-  const type = withTime ? "datetime-local" : "date";
   const localized = locale === "ar";
   const descriptionId = `${id}-format`;
   const errorId = `${id}-error`;
-  const placeholder = t(withTime ? "dateTimeExample" : "dateExample");
 
   return <div className="date-field">
     <label htmlFor={id} className="field-label">{label}</label>
     <div className={localized ? "localized-date" : undefined}>
       <Input
-        id={id} ref={inputRef} lang={locale} type={localized ? "text" : type}
-        dir={localized ? "ltr" : undefined} value={localized ? value.replace("T", " ") : value}
-        placeholder={localized ? placeholder : undefined} aria-invalid={Boolean(error)}
+        id={id} lang={locale} type={localized ? "text" : "date"}
+        dir={localized ? "ltr" : undefined} value={value}
+        placeholder={localized ? t("dateExample") : undefined} aria-invalid={Boolean(error)}
         aria-describedby={[localized && descriptionId, error && errorId].filter(Boolean).join(" ") || undefined}
         onChange={(event) => onChange(event.target.value)} onBlur={onBlur}
       />
@@ -52,11 +48,11 @@ export function DateField({
             }
           }}><CalendarDays size={15} aria-hidden="true" /></button>
         <input ref={picker} className="date-picker-proxy" aria-hidden="true" tabIndex={-1}
-          type={type} lang={locale} value={normalizeDateInput(value, withTime) ?? ""}
+          type="date" lang={locale} value={normalizeDateInput(value) ?? ""}
           onChange={(event) => onChange(event.target.value)} />
       </>}
     </div>
-    {localized && <span id={descriptionId} className="sr-only">{t(withTime ? "dateTimeFormat" : "dateFormat")}</span>}
+    {localized && <span id={descriptionId} className="sr-only">{t("dateFormat")}</span>}
     {error && <span id={errorId} className="field-error" role="alert">{error}</span>}
   </div>;
 }

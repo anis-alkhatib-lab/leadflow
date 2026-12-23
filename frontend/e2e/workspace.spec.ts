@@ -19,13 +19,11 @@ async function deliveries(request: APIRequestContext, id: number) {
   return (await response.json()).items.filter((item: { lead_id: number }) => item.lead_id === id);
 }
 
-test("Arabic mobile edits preserve exact follow-up times and fit long names", async ({ browser, baseURL, request }) => {
+test("Arabic mobile edits show no scheduling controls and fit long names", async ({ browser, baseURL, request }) => {
   const name = "س".repeat(120);
   const email = `mobile.${suffix}@example.com`;
-  const schedule = new Date(Date.now() + 7 * 86400000);
-  schedule.setUTCSeconds(39, 0);
   const created = await request.post("/api/leads", { data: {
-    name, email, locale: "ar", inquiry: "شقة للبيع", follow_up_at: schedule.toISOString(),
+    name, email, locale: "ar", inquiry: "شقة للبيع",
   } });
   expect(created.status()).toBe(201);
   const { lead_id: id } = await created.json();
@@ -42,26 +40,21 @@ test("Arabic mobile edits preserve exact follow-up times and fit long names", as
     await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
     await page.getByRole("button", { name: "تعديل العميل", exact: true }).click();
-    const dateTime = page.getByRole("textbox", { name: "تاريخ ووقت المتابعة", exact: true });
-    await expect(dateTime).toHaveAttribute("placeholder", "٢٠٢٦-١٢-٣١ ١٤:٣٠");
-    const originalDateTime = await dateTime.inputValue();
-    await dateTime.fill("٢٠٢٦-٠٢-٣٠ ١٤:٣٠");
-    await page.getByRole("button", { name: "حفظ التغييرات", exact: true }).click();
-    await expect(dateTime).toHaveAttribute("aria-invalid", "true");
-    await dateTime.fill(originalDateTime.replace(/[0-9]/g, (digit) => "٠١٢٣٤٥٦٧٨٩"[Number(digit)]));
+    await expect(page.getByRole("textbox", { name: "تاريخ ووقت المتابعة", exact: true })).toHaveCount(0);
     await page.getByLabel("المدينة", { exact: true }).fill("الرياض");
     await page.getByRole("button", { name: "حفظ التغييرات", exact: true }).click();
     await expect(page.getByRole("dialog")).toBeHidden();
     const updated = await findLead(request, email);
-    expect(new Date(updated.follow_up_at).toISOString()).toBe(schedule.toISOString());
     expect(updated.city).toBe("الرياض");
 
     await page.goto("/ar/pipeline");
-    const beforeMove = page.locator(`[data-stage="new"] [data-lead-id="${id}"] select`);
-    await beforeMove.focus();
-    await beforeMove.press("ArrowDown");
-    const afterMove = page.locator(`[data-stage="contacted"] [data-lead-id="${id}"] select`);
-    await expect(afterMove).toBeFocused();
+    await page.getByRole("searchbox", { name: "البحث عن عميل" }).fill(email);
+    await page.getByRole("region", { name: "قائمة العملاء" }).getByRole("button", { name }).click();
+    const stage = page.getByRole("region", { name: "العميل المحدد" }).getByRole("combobox");
+    await stage.focus();
+    await stage.press("ArrowDown");
+    await expect(stage).toHaveValue("contacted");
+    await expect(stage).toBeFocused();
 
     await page.goto("/ar");
     const endDate = page.getByRole("textbox", { name: "إلى", exact: true });
@@ -139,10 +132,112 @@ test("Arabic intake deduplicates CSV, sends one reminder and persists a stage wi
   }
 });
 
+test("keyboard stage retry restores focus and refreshes the filtered queue", async ({ page, request }) => {
+  const name = `Retry stage ${suffix}`;
+  const email = `stage.retry.${suffix}@example.com`;
+  const created = await request.post("/api/leads", { data: { name, email } });
+  expect(created.status()).toBe(201);
+  const { lead_id: id } = await created.json();
+  await page.goto("/en/pipeline");
+  await page.getByText("Filters", { exact: true }).click();
+  await page.getByRole("combobox", { name: "Source", exact: true }).selectOption("manual");
+  await page.getByRole("searchbox", { name: "Search leads" }).fill(email);
+  const detail = page.getByRole("region", { name: "Selected lead" });
+  const stage = detail.getByRole("combobox", { name: `Stage for ${name}` });
+  const row = page.getByRole("region", { name: "Lead queue" }).getByRole("button", { name });
+  await expect(stage).toBeVisible();
+  await page.route(`/api/leads/${id}/stage`, (route) =>
+    route.fulfill({ status: 500, json: { detail: "requestFailed" } }), { times: 1 });
+  await stage.focus();
+  await stage.press("ArrowDown");
+  await expect(page.getByRole("main").getByRole("alert")).toHaveText(/The request could not be completed/);
+  await expect(stage).toHaveValue("new");
+  await expect(stage).toBeFocused();
+  await expect(row).toContainText("New");
+  const retry = page.getByRole("button", { name: "Try again" });
+  await retry.focus();
+  await retry.press("Enter");
+  await expect(stage).toBeFocused();
+  await expect(stage).toHaveValue("contacted");
+  await expect(row).toContainText("Contacted");
+  await detail.getByRole("link", { name: "Open lead" }).click();
+  await expect(page.getByText(/^New → Contacted/)).toHaveCount(1);
+  await page.reload();
+  await expect(page.getByRole("combobox", { name: `Stage for ${name}` })).toHaveValue("contacted");
+  await expect(page.getByText(/^New → Contacted/)).toHaveCount(1);
+});
+
+test("coordinator can review CSV and direct webhook conflicts together in Intake", async ({ page, request }) => {
+  const email = `intake.email.${suffix}@example.com`;
+  const phone = `+1202${suffix.toString().slice(-7)}`;
+  const emailLead = await request.post("/api/leads", { data: { name: "Intake email match", email } });
+  const phoneLead = await request.post("/api/leads", { data: { name: "Intake phone match", phone } });
+  expect(emailLead.status()).toBe(201);
+  expect(phoneLead.status()).toBe(201);
+  const { lead_id: emailId } = await emailLead.json();
+  const { lead_id: phoneId } = await phoneLead.json();
+  const webhook = await request.post("/api/webhooks/leads", {
+    headers: { Authorization: `Bearer ${process.env.WEBHOOK_TOKEN ?? "leadflow-local-demo"}` },
+    data: { event_id: `intake-${suffix}`, name: "Webhook conflict", email, phone },
+  });
+  expect(webhook.status()).toBe(200);
+  expect(await webhook.json()).toMatchObject({ outcome: "conflict" });
+
+  await page.goto("/en");
+  const navigation = page.getByRole("navigation");
+  const intake = navigation.getByRole("link", { name: "Intake", exact: true });
+  await intake.click();
+  await expect(intake).toHaveAttribute("aria-current", "page");
+  await expect(navigation.getByRole("link", { name: "Webhooks", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Intake", exact: true })).toBeVisible();
+
+  const newEmail = `intake.new.${suffix}@example.com`;
+  await page.getByLabel("Choose CSV file").setInputFiles({
+    name: "mixed.csv", mimeType: "text/csv",
+    buffer: Buffer.from([
+      "name,email,phone",
+      `New lead,${newEmail},`,
+      `Duplicate,${email},`,
+      `CSV conflict,${email},${phone}`,
+      "Missing,,",
+    ].join("\n")),
+  });
+  await page.getByRole("button", { name: "Import CSV", exact: true }).click();
+  for (const outcome of ["created", "duplicate", "conflict", "rejected"]) {
+    await expect(page.getByTestId(`import-${outcome}`)).toHaveText("1");
+  }
+  const results = page.getByRole("region", { name: "Import results" });
+  await expect(results.getByRole("row", { name: /^5 Rejected/ })).toBeVisible();
+  expect((await findLead(request, newEmail)).email).toBe(newEmail);
+
+  const conflictQueue = page.getByRole("region", { name: "Contact conflicts" });
+  const csvConflict = conflictQueue.getByRole("row").filter({ hasText: "CSV import" })
+    .filter({ has: page.getByRole("link", { name: `Lead #${emailId}`, exact: true }) });
+  const webhookConflict = conflictQueue.getByRole("row").filter({ hasText: "Webhook" })
+    .filter({ has: page.getByRole("link", { name: `Lead #${emailId}`, exact: true }) });
+  for (const conflict of [csvConflict, webhookConflict]) {
+    await expect(conflict.getByRole("link", { name: `Lead #${emailId}`, exact: true })).toHaveAttribute("href", `/en/leads/${emailId}`);
+    await expect(conflict.getByRole("link", { name: `Lead #${phoneId}`, exact: true })).toHaveAttribute("href", `/en/leads/${phoneId}`);
+  }
+  await csvConflict.getByRole("button", { name: "Mark reviewed" }).click();
+  await expect(csvConflict).toHaveCount(0);
+
+  await page.getByRole("link", { name: "Switch to Arabic" }).click();
+  await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+  await expect(navigation.getByRole("link", { name: "استقبال الاستفسارات" })).toHaveAttribute("aria-current", "page");
+  await expect(navigation.getByRole("link", { name: "خطافات الويب" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "استقبال الاستفسارات" })).toBeVisible();
+  const localizedConflict = page.getByRole("region", { name: "تعارضات الاتصال" }).getByRole("row")
+    .filter({ hasText: "خطاف ويب" }).filter({ has: page.locator(`a[href="/ar/leads/${emailId}"]`) });
+  await expect(localizedConflict.locator(`a[href="/ar/leads/${phoneId}"]`)).toBeVisible();
+  await localizedConflict.getByRole("button", { name: "تمت المراجعة" }).click();
+  await expect(localizedConflict).toHaveCount(0);
+});
+
 test("webhook replay, pipeline persistence and one win out of four", async ({ page, request }) => {
-  const email = `drag.${suffix}@example.com`;
-  const name = `Board Drag ${suffix}`;
-  const data = { event_id: `drag-${suffix}`, name, email, inquiry: "Looking to rent in Dubai" };
+  const email = `queue.${suffix}@example.com`;
+  const name = `Queue Win ${suffix}`;
+  const data = { event_id: `queue-${suffix}`, name, email, inquiry: "Looking to rent in Dubai" };
   const headers = { Authorization: `Bearer ${process.env.WEBHOOK_TOKEN ?? "leadflow-local-demo"}` };
   const settings = await (await request.get("/api/settings")).json();
   const actualTime = Date.parse(settings.now) - settings.clock_hours * 3600000;
@@ -169,38 +264,66 @@ test("webhook replay, pipeline persistence and one win out of four", async ({ pa
     const original = await first.json();
     expect(await repeated.json()).toMatchObject({ lead_id: original.lead_id, replayed: true });
 
-    await page.goto("/en/pipeline");
-    const card = page.locator(`[data-lead-id="${original.lead_id}"]`);
-    const handle = card.locator(".drag-handle");
-    const target = page.locator('[data-stage="won"] .column-header');
-    await expect(handle).toBeVisible();
-    await target.scrollIntoViewIfNeeded();
-    const sourceBox = (await handle.boundingBox())!;
-    const targetBox = (await target.boundingBox())!;
-    await page.mouse.move(sourceBox.x + sourceBox.width / 2, sourceBox.y + sourceBox.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(targetBox.x + targetBox.width / 2, targetBox.y + targetBox.height / 2, { steps: 14 });
-    await page.mouse.up();
-    const wonLink = page.locator('[data-stage="won"]').getByRole("link", { name, exact: true });
-    await expect(wonLink).toBeVisible();
-    await page.reload();
-    await expect(wonLink).toBeVisible();
-    await wonLink.click();
-    await expect(page.getByText("New → Won")).toBeVisible();
-    const lead = await findLead(request, email);
-    expect(lead.stage).toBe("won");
+    const navigation = page.getByRole("navigation");
+    const filterOverview = async () => {
+      await page.getByRole("combobox", { name: "Source", exact: true }).selectOption("webhook");
+      await page.getByLabel("From", { exact: true }).fill(date);
+      await page.getByLabel("To", { exact: true }).fill(date);
+    };
     await page.goto("/en");
-    await page.getByRole("combobox", { name: "Source", exact: true }).selectOption("webhook");
-    await page.getByLabel("From", { exact: true }).fill(date);
-    await page.getByLabel("To", { exact: true }).fill(date);
+    await filterOverview();
+    await expect(page.getByTestId("totalLeads")).toHaveText("4");
+    await expect(page.getByTestId("winRate")).toHaveText("0%");
+    await navigation.getByRole("link", { name: "Pipeline" }).click();
+    const selectLead = async () => {
+      await page.getByRole("searchbox", { name: "Search leads" }).fill(email);
+      const detail = page.getByRole("region", { name: "Selected lead" });
+      return detail.getByRole("combobox", { name: `Stage for ${name}` });
+    };
+    const stage = await selectLead();
+    await stage.selectOption("won");
+    await expect(stage).toHaveValue("won");
+    await page.getByRole("link", { name: "Open lead" }).click();
+    await expect(page.getByText(/^New → Won/)).toHaveCount(1);
+    await navigation.getByRole("link", { name: "Overview" }).click();
+    await filterOverview();
     await expect(page.getByTestId("totalLeads")).toHaveText("4");
     await expect(page.getByTestId("winRate")).toHaveText("25%");
+    await navigation.getByRole("link", { name: "Pipeline" }).click();
+    await expect(await selectLead()).toHaveValue("won");
+    await page.reload();
+    await expect(await selectLead()).toHaveValue("won");
   } finally {
     expect((await request.put("/api/settings/clock", { data: { hours: 0 } })).ok()).toBeTruthy();
   }
 });
 
-test("desktop and mobile layouts mirror navigation and columns without document overflow", async ({ page }) => {
+test("Overview shows actionable reporting and opens the unassigned queue in both languages", async ({ page, request }) => {
+  const name = `Recent inquiry ${suffix}`;
+  const email = `recent.${suffix}@example.com`;
+  const created = await request.post("/api/leads", { data: { name, email } });
+  expect(created.status()).toBe(201);
+  const { lead_id: leadId } = await created.json();
+  const date = (await findLead(request, email)).created_at.slice(0, 10);
+  const languages = [
+    { locale: "en", volume: "Lead volume", sources: "Lead sources", recent: "Recent leads", unassigned: "Unassigned", owner: "Owner", until: "To" },
+    { locale: "ar", volume: "حجم الاستفسارات", sources: "مصادر العملاء", recent: "أحدث العملاء", unassigned: "غير معيّن", owner: "المسؤول", until: "إلى" },
+  ];
+  for (const { locale, volume, sources, recent, unassigned, owner, until } of languages) {
+    await page.goto(`/${locale}`);
+    await expect(page.getByRole("heading", { name: sources, exact: true })).toBeVisible();
+    await expect(page.getByTestId("overdueLeads")).toBeVisible();
+    await expect(page.getByRole("heading", { name: volume, exact: true })).toHaveCount(0);
+    await page.getByRole("textbox", { name: until, exact: true }).fill(date);
+    const recentTable = page.getByRole("region", { name: recent, exact: true });
+    await expect(recentTable.getByRole("link", { name, exact: true })).toHaveAttribute("href", `/${locale}/leads/${leadId}`);
+    await page.getByRole("link", { name: `${unassigned} (` }).click();
+    await expect(page).toHaveURL(new RegExp(`/${locale}/leads\\?agent=0$`));
+    await expect(page.getByRole("combobox", { name: owner, exact: true })).toHaveValue("0");
+  }
+});
+
+test("desktop and mobile layouts mirror navigation and queue without document overflow", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
@@ -215,17 +338,33 @@ test("desktop and mobile layouts mirror navigation and columns without document 
         await page.getByRole("button", { name: locale === "en" ? "Open navigation" : "فتح القائمة" }).click();
       }
       await page.getByRole("navigation").getByRole("link", { name: locale === "en" ? "Pipeline" : "مسار المبيعات" }).click();
-      const newColumn = page.locator('[data-stage="new"]');
-      const wonColumn = page.locator('[data-stage="won"]');
-      await expect(newColumn).toBeVisible();
-      expect((await newColumn.boundingBox())!.x > (await wonColumn.boundingBox())!.x).toBe(locale === "ar");
+      const queue = page.getByRole("region", { name: locale === "en" ? "Lead queue" : "قائمة العملاء" });
+      const detail = page.getByRole("region", { name: locale === "en" ? "Selected lead" : "العميل المحدد" });
+      const row = queue.getByRole("list").getByRole("button").first();
+      await expect(row).toBeVisible();
+      if (viewport.width <= 720) {
+        await expect(detail).toBeHidden();
+        await row.click();
+        await expect(queue).toBeHidden();
+      } else {
+        const queueBox = (await queue.boundingBox())!;
+        const detailBox = (await detail.boundingBox())!;
+        expect(queueBox.x < detailBox.x).toBe(locale === "en");
+      }
+      const labels = locale === "en" ? ["New", "Contacted", "Qualified", "Won", "Lost"]
+        : ["جديد", "تم التواصل", "مؤهَّل", "تم الفوز", "خاسر"];
+      const timeline = detail.locator("ol > li");
+      await expect(timeline).toHaveText(labels);
+      const positions = await Promise.all(labels.map(async (_, i) => (await timeline.nth(i).boundingBox())!.x));
+      expect(positions).toEqual([...positions].sort((a, b) => locale === "en" ? a - b : b - a));
+      await expect(detail.getByRole("option")).toHaveText(labels);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     }
   }
   expect(errors).toEqual([]);
 });
 
-test("coordinator can filter reports, find leads, manage an agent and update routing", async ({ context, page, request }) => {
+test("coordinator can filter reports, find leads, manage an agent and update routing", async ({ page, request }) => {
   const initial = await (await request.get("/api/settings")).json();
   await page.goto("/en");
   await page.getByLabel("To", { exact: true }).fill("2000-01-01");
@@ -266,12 +405,6 @@ test("coordinator can filter reports, find leads, manage an agent and update rou
   } finally {
     expect((await request.put("/api/settings/rules", { data: initial.rules })).ok()).toBeTruthy();
   }
-  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  await page.goto("/en/webhooks");
-  await page.bringToFront();
-  await page.getByRole("button", { name: "Copy", exact: true }).click();
-  await expect(page.getByRole("status").filter({ hasText: "Copied" })).toBeVisible();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("POST http://127.0.0.1:8000/webhooks/leads");
 });
 
 test("recovers a failed assignment after Mailpit restarts and delivers exactly one message", async ({ page, request }) => {

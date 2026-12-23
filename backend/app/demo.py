@@ -126,11 +126,6 @@ def seed(db):
         if i < 8:
             stage = "new"
         owner = None if stage == "new" and i % 4 != 0 else agents[(i * 3) % 5]
-        follow_up = None
-        if stage in ("contacted", "qualified") and i % 7 == 0:
-            follow_up = now + timedelta(hours=4 + i)
-        elif stage in ("contacted", "qualified") and i in (12, 14, 17):
-            follow_up = now - timedelta(hours=5)
         source = ("manual", "webhook", "csv", "manual", "webhook")[i % 5]
         lead = Lead(
             name=name,
@@ -144,7 +139,6 @@ def seed(db):
             category=category,
             agent=owner,
             created_at=created,
-            follow_up_at=follow_up,
         )
         db.add(lead)
         db.flush()

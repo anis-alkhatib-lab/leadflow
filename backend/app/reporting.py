@@ -1,13 +1,16 @@
 from collections import Counter
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import and_, distinct, func, or_, select
+from fastapi import HTTPException
+from sqlalchemy import distinct, func, select
 from sqlalchemy.orm import Session
 
-from app.db import clock
-from app.leads import Filters, lead_view, overdue
+from app.db import clock, settings
+from app.leads import Filters, lead_view
 from app.models import OPEN_STAGES, SOURCES, STAGES, Activity, Agent, Lead
+from app.overdue import is_overdue, overdue_condition
 
 
 def won_rate(won: int, total: int) -> float | None:
@@ -25,28 +28,13 @@ def dashboard(db: Session, filters: Filters):
     )
     stages = Counter(lead.stage for lead in leads)
     sources = Counter(lead.source for lead in leads)
-    end = filters.date_to or now.date()
-    start = filters.date_from or date.fromordinal(max(1, end.toordinal() - 29))
-    end = max(start, end)
-    span = max(1, (end - start).days + 1)
-    bucket = max(1, (span + 29) // 30)
-    buckets = Counter(
-        (lead.created_at.date() - start).days // bucket
-        for lead in leads
-        if start <= lead.created_at.date() <= end
-    )
-    trend = [
-        {"date": (start + timedelta(days=offset)).isoformat(), "count": buckets[offset // bucket]}
-        for offset in range(0, span, bucket)
-    ]
     return {
         "total": len(leads),
-        "overdue": sum(overdue(lead, now) for lead in leads),
+        "overdue": sum(is_overdue(lead, now) for lead in leads),
         "won_rate": won_rate(stages["won"], len(leads)),
         "unassigned": sum(lead.agent_id is None for lead in leads),
         "stages": [{"key": stage, "count": stages[stage]} for stage in STAGES],
         "sources": [{"key": source, "count": sources[source]} for source in SOURCES],
-        "trend": trend,
         "recent": [lead_view(lead, now) for lead in leads[:5]],
     }
 
@@ -58,8 +46,39 @@ def report_period(day: date, zone: ZoneInfo) -> tuple[datetime, datetime]:
     )
 
 
-def daily_sales(db: Session, day: date, zone: ZoneInfo):
-    start, end = report_period(day, zone)
+@dataclass(frozen=True)
+class ReportPeriod:
+    day: date
+    zone: ZoneInfo
+    start: datetime
+    end: datetime
+
+    def metadata(self):
+        return {
+            "day": self.day.isoformat(),
+            "timezone": self.zone.key,
+            "start": self.start.isoformat(),
+            "end": self.end.isoformat(),
+        }
+
+
+def resolve_report_period(day: date | None, now: datetime) -> ReportPeriod:
+    try:
+        zone = ZoneInfo(settings.report_timezone)
+    except ZoneInfoNotFoundError as exc:
+        raise HTTPException(503, "invalid_report_timezone_configuration") from exc
+    today = now.astimezone(zone).date()
+    if day is not None:
+        earliest = date(2000, 1, 1) if settings.demo_mode else today - timedelta(days=2)
+        if not earliest <= day < today:
+            raise HTTPException(422, "invalid_report_day")
+    resolved = day or today - timedelta(days=1)
+    start, end = report_period(resolved, zone)
+    return ReportPeriod(resolved, zone, start, end)
+
+
+def daily_sales(db: Session, period: ReportPeriod):
+    start, end = period.start, period.end
     cohort = (Lead.created_at >= start, Lead.created_at < end)
     source_counts = dict(
         db.execute(select(Lead.source, func.count()).where(*cohort).group_by(Lead.source))
@@ -87,31 +106,22 @@ def daily_sales(db: Session, day: date, zone: ZoneInfo):
     )
     now = clock(db)
     open_lead = Lead.stage.in_(OPEN_STAGES)
-    follow_up_due = and_(open_lead, Lead.follow_up_at <= now)
-    untouched = and_(Lead.stage == "new", Lead.created_at <= now - timedelta(hours=24))
-    total, won, open_count, unassigned, outstanding, overdue_count = db.execute(
+    total, won, open_count, unassigned, overdue_count = db.execute(
         select(
             func.count(Lead.id),
             func.count().filter(Lead.stage == "won"),
             func.count().filter(open_lead),
             func.count().filter(open_lead, Lead.agent_id.is_(None)),
-            func.count().filter(follow_up_due),
-            func.count().filter(or_(follow_up_due, untouched)),
+            func.count().filter(overdue_condition(now)),
         ).select_from(Lead)
     ).one()
     return {
-        "period": {
-            "day": day.isoformat(),
-            "timezone": zone.key,
-            "start": start.isoformat(),
-            "end": end.isoformat(),
-        },
+        "period": period.metadata(),
         "activity": {"new": created, **{stage: transitions.get(stage, 0) for stage in STAGES[1:]}},
         "pipeline": {
             "as_of": now.isoformat(),
             "open": open_count,
             "unassigned": unassigned,
-            "outstanding_follow_ups": outstanding,
             "overdue": overdue_count,
         },
         "cumulative": {"total": total, "won": won, "conversion_rate": won_rate(won, total)},

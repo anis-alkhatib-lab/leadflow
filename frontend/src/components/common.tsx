@@ -20,12 +20,12 @@ export function Loading() {
   return <div className="state" role="status"><LoaderCircle className="animate-spin" size={20} />{t("loading")}</div>;
 }
 
-export function ErrorState({ error, retry }: { error: unknown; retry?: () => void }) {
+export function ErrorState({ error, retry, message }: { error: unknown; retry?: () => void; message?: string }) {
   const t = useTranslations();
-  const message = error instanceof ApiError ? error.message : "requestFailed";
+  const code = error instanceof ApiError ? error.message : "requestFailed";
   return <div className="error-state" role="alert">
     <CircleAlert size={18} />
-    <span>{t.has(message) ? t(message) : t("requestFailed")}</span>
+    <span>{message ?? (t.has(code) ? t(code) : t("requestFailed"))}</span>
     {retry && <Button variant="outline" size="small" onClick={retry}>{t("tryAgain")}</Button>}
   </div>;
 }

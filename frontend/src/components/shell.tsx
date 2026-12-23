@@ -3,14 +3,14 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   Bell, ChevronRight, FileUp, GitPullRequest, LayoutDashboard, List, Menu,
-  PanelLeftClose, PanelLeftOpen, UsersRound, Workflow, X, Zap,
+  PanelLeftClose, PanelLeftOpen, UsersRound, X, Zap,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
-import { Avatar, ToastProvider } from "./common";
+import { ToastProvider } from "./common";
 import { Button } from "./ui/button";
 
 const sections = [
@@ -18,13 +18,12 @@ const sections = [
     { key: "dashboard", slug: "", icon: LayoutDashboard },
     { key: "leads", slug: "/leads", icon: List },
     { key: "pipeline", slug: "/pipeline", icon: GitPullRequest },
-    { key: "imports", slug: "/imports", icon: FileUp },
+    { key: "intake", slug: "/imports", icon: FileUp },
   ] },
   { title: "management", items: [
     { key: "agents", slug: "/agents", icon: UsersRound },
     { key: "automation", slug: "/automation", icon: Zap },
     { key: "notifications", slug: "/notifications", icon: Bell },
-    { key: "webhooks", slug: "/webhooks", icon: Workflow },
   ] },
 ];
 
@@ -67,9 +66,7 @@ export function Shell({ children }: { children: ReactNode }) {
       {navigation && <button className="navigation-scrim" tabIndex={-1} aria-label={t("close")} onClick={() => setNavigation(false)} />}
       <aside className="sidebar">
         <div className="brand-row">
-          <Link className="brand" href={base} onClick={() => setNavigation(false)} aria-label="LeadFlow">
-            <span className="brand-icon"><Workflow size={19} strokeWidth={2.25} /></span><span className="nav-text">LeadFlow</span>
-          </Link>
+          <Link className="brand" href={base} lang="en" dir="ltr" onClick={() => setNavigation(false)}>LEADFLOW</Link>
           <Button ref={closeButton} className="mobile-close" variant="ghost" size="icon" onClick={() => setNavigation(false)} aria-label={t("close")}><X size={19} /></Button>
         </div>
         <nav className="nav" aria-label={t("workspace")}>
@@ -84,7 +81,7 @@ export function Shell({ children }: { children: ReactNode }) {
           </div>)}
         </nav>
         <div className="sidebar-foot">
-          <div className="workspace-profile" title={t("profile")}><Avatar name="Lead Flow" />
+          <div className="workspace-profile" title={t("profile")}>
             <div className="nav-text"><strong>{t("salesWorkspace")}</strong><small>{t("localDemo")}</small></div>
           </div>
           <Button className="collapse-toggle" variant="ghost" size="icon" onClick={() => setCollapsed(!collapsed)}

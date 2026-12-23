@@ -96,7 +96,6 @@ services:
       EXECUTIONS_DATA_SAVE_ON_PROGRESS: "false"
       EXECUTIONS_DATA_MAX_AGE: 168
       N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:-}
-      LEADFLOW_REMINDER_CRON: ${AUTOMATION_REMINDER_CRON:-*/15 * * * *}
     volumes:
       - n8n:/home/node/.n8n
       - ./n8n:/opt/leadflow-n8n:ro

@@ -5,8 +5,8 @@ import { resolve } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
-const app = "http://127.0.0.1:3000";
-const inbox = "http://127.0.0.1:8025";
+const app = process.env.LEADFLOW_E2E_URL ?? "http://127.0.0.1:3000";
+const inbox = process.env.LEADFLOW_E2E_MAILPIT_URL ?? "http://127.0.0.1:8025";
 const docs = fileURLToPath(new URL("../../docs/", import.meta.url));
 const screenshotDir = resolve(docs, "screenshots");
 const viewport = { width: 1440, height: 1000 };
@@ -29,7 +29,7 @@ async function captureScreens(browser) {
     const page = await browser.newPage({ viewport: screen.size, locale: screen.locale });
     await open(page, screen.path);
     if (screen.path.endsWith("pipeline")) {
-      await page.locator(".board-card").first().waitFor();
+      await page.getByRole("region", { name: "قائمة العملاء" }).getByRole("list").getByRole("button").first().waitFor();
     } else {
       await page.getByTestId("totalLeads").waitFor();
     }
@@ -94,7 +94,7 @@ async function record(browser) {
     await expect(form).toBeHidden();
     await until(26);
 
-    await page.getByRole("navigation").getByRole("link", { name: "استيراد CSV" }).click();
+    await page.getByRole("navigation").getByRole("link", { name: "استقبال الاستفسارات" }).click();
     await page.getByLabel("اختيار ملف CSV").setInputFiles(fileURLToPath(new URL("../public/demo-duplicate.csv", import.meta.url)));
     await page.getByRole("button", { name: "استيراد CSV", exact: true }).click();
     await expect(page.getByTestId("import-duplicate")).toBeVisible();
@@ -119,13 +119,16 @@ async function record(browser) {
     await until(68);
 
     await open(page, "/ar/pipeline");
-    const card = page.locator('[data-stage="new"] article').filter({ hasText: name }).first();
-    await card.getByRole("combobox").selectOption("contacted");
-    const moved = page.locator('[data-stage="contacted"]').getByRole("link", { name, exact: true });
-    await expect(moved).toBeVisible();
-    await caption(page, "Move the lead to Contacted from the Arabic sales pipeline.");
+    await page.getByRole("searchbox", { name: "البحث عن عميل" }).fill(email);
+    const queue = page.getByRole("region", { name: "قائمة العملاء" });
+    await queue.getByRole("button", { name }).click();
+    const detail = page.getByRole("region", { name: "العميل المحدد" });
+    const stage = detail.getByRole("combobox");
+    await stage.selectOption("contacted");
+    await expect(stage).toHaveValue("contacted");
+    await caption(page, "Read the original inquiry and move the lead to Contacted from the Arabic follow-up queue.");
     await until(77);
-    await moved.click();
+    await detail.getByRole("link", { name: "فتح العميل" }).click();
     await page.getByRole("heading", { name, exact: true }).waitFor();
     await caption(page, "The activity history records the previous stage, the new stage and the time of the move.");
     await until(88);

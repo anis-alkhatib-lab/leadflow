@@ -14,7 +14,6 @@ import { Shell } from "@/components/shell";
 export const metadata: Metadata = {
   title: "LeadFlow",
   description: "Bilingual lead routing and follow-up workspace",
-  icons: { icon: "/leadflow.svg" },
 };
 
 export default async function Layout({ children, params }: {

@@ -29,7 +29,6 @@ export interface Lead {
   source: Source;
   agent: Agent | null;
   created_at: string;
-  follow_up_at: string | null;
   overdue: boolean;
 }
 
@@ -57,7 +56,6 @@ export interface DashboardData {
   unassigned: number;
   stages: { key: Stage; count: number }[];
   sources: { key: Source; count: number }[];
-  trend: { date: string; count: number }[];
   recent: Lead[];
 }
 export interface AutomationSettings {
@@ -70,9 +68,8 @@ export interface AutomationSettings {
 export interface N8nStatus {
   available: boolean;
   editor_url: string | null;
-  reminder_owner: "leadflow" | "n8n";
   workflows: {
-    key: "intake" | "followUp" | "dailyReport";
+    key: "intake" | "dailyReport";
     enabled: boolean | null;
     recent: { status: string | null; started_at: string | null; stopped_at: string | null }[] | null;
   }[];

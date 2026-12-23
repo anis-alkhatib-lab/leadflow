@@ -1,13 +1,12 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const base = 'n8n-nodes-base.';
 const expression = (source) => `={{ ${source} }}`;
 const temporaryFailure = '($json.statusCode ?? 503) >= 500 || [408, 429].includes($json.statusCode)';
-const ids = {
-  intake: 'LFIntakeV1', followup: 'LFFollowupV1', report: 'LFDailyReportV1', errors: 'LFErrorsV1', control: 'LFControlV1',
-};
+const catalog = JSON.parse(readFileSync(new URL('./catalog.json', import.meta.url), 'utf8'));
+const ids = Object.fromEntries(Object.entries(catalog).map(([role, { id }]) => [role, id]));
 
 class Workflow {
   constructor(id, name, privateInput = false) {
@@ -69,14 +68,14 @@ class Workflow {
   }
 
   request(name, config, x, y) {
-    const { method = 'GET', path, body, pagination } = config;
+    const { method = 'GET', path, body } = config;
     return this.node(name, 'httpRequest', 4.2, x, y, {
       method, url: expression(`'http://api:8000/integrations/n8n' + (${path})`),
       authentication: 'genericCredentialType', genericAuthType: 'httpHeaderAuth',
       ...(body && { sendBody: true, specifyBody: 'json', jsonBody: expression(body) }),
       options: { timeout: 3500, response: { response: {
         fullResponse: true, neverError: true, responseFormat: 'json',
-      } }, ...(pagination && { pagination: { pagination } }) },
+      } } },
     }, { onError: 'continueRegularOutput' });
   }
 
@@ -128,11 +127,7 @@ const answered = intake.when('LeadFlow returned a business result?', '[200, 201,
 crm(answered);
 const validation = intake.when('Contact validation failed?', '$json.statusCode === 422', 1808, 0);
 const invalid = intake.respond('Reject invalid contact', "({ outcome: 'invalid', detail: $json.body.detail })", 422, 2032, -176);
-const created = intake.when('New lead created?', '$json.statusCode === 201', 2032, 0);
-const matched = intake.respond('Return replay, match or conflict', '$json.body', expression('$json.statusCode'), 2256, 148);
-const assigned = intake.when('Owner assigned?', "$json.body.assignment.status === 'assigned'", 2256, 0);
-const queued = intake.respond('Return assigned lead and email status', '$json.body', 201, 2480, -160);
-const unassigned = intake.respond('Return lead in assignment queue', '$json.body', 201, 2480, 0);
+const result = intake.respond('Return LeadFlow result', '$json.body', expression('$json.statusCode'), 2032, 0);
 const unavailable = intake.respond('Return integration failure', `(${temporaryFailure})
   ? ({ outcome: 'unavailable', retryable: true, detail: 'Retry using the same event_id' })
   : ({ outcome: 'integration_error', retryable: false, detail: 'Contact the integration operator' })`,
@@ -141,59 +136,13 @@ intake.edge(answered, validation);
 intake.edge(answered, unavailable, 1);
 intake.edge(unavailable, intake.stop('LeadFlow intake request failed', 2032, 336));
 intake.edge(validation, invalid);
-intake.edge(validation, created, 1);
-intake.edge(created, assigned);
-intake.edge(created, matched, 1);
-intake.edge(assigned, queued);
-intake.edge(assigned, unassigned, 1);
-
-const follow = new Workflow(ids.followup, 'Automated Lead Follow-up and Escalation');
-follow.data.settings.callerPolicy = 'workflowsFromSameOwner';
-follow.note('Follow-up triggers', '## 1 · Start a reminder run\nUse the 15-minute schedule, the editor, or an authenticated request through Operator Controls.', -45, -228, 700, 535, 4);
-follow.note('Follow-up candidates', '## 2 · Review the due queue\nLeadFlow returns eligible New leads by cursor. Explicitly scheduled follow-ups stay in LeadFlow.', 670, -290, 1180, 480, 5);
-follow.note('Follow-up dispatch', '## 3 · Route owner reminders\nUnassigned leads stay visible for triage. LeadFlow rechecks and claims each reminder under its workspace lock.', 1865, -290, 1620, 620, 6);
-const tick = follow.node('Every 15 minutes', 'scheduleTrigger', 1.2, 0, -88, {
-  rule: { interval: [{ field: 'cronExpression', expression: '*/15 * * * *' }] },
-});
-const runFollow = follow.node('Run follow-up in editor', 'manualTrigger', 1, 0, 72);
-const demoFollow = follow.node('Run from operator request', 'executeWorkflowTrigger', 1.3, 0, 220, { inputSource: 'passthrough' });
-const context = follow.node('Start at first candidate page', 'set', 3.4, 224, 64, { assignments: { assignments: [
-  { id: 'start', name: 'after', value: 0, type: 'number' },
-] }, options: {} });
-for (const trigger of [tick, runFollow, demoFollow]) follow.edge(trigger, context);
-const scan = follow.requestWithRetry(context, 'Fetch eligible reminder pages', { operation: 'candidate scan', path: "'/reminders?limit=50'", pagination: {
-  paginationMode: 'updateAParameterInEachRequest',
-  parameters: { parameters: [{ type: 'qs', name: 'after', value: expression('$response.body?.next_after ?? 0') }] },
-  paginationCompleteWhen: 'other', completeExpression: expression('$response.statusCode >= 400 || !$response.body.next_after'),
-  requestInterval: 100,
-} }, 704, 64);
-const pageOk = follow.when('Candidate page available?', '$json.statusCode === 200', 1616, 64);
-scan(pageOk);
-follow.edge(pageOk, follow.stop('LeadFlow reminder scan failed', 1840, 360), 1);
-const hasLeads = follow.when('Page contains due leads?', 'Boolean($json.body.items.length)', 1840, 64);
-follow.edge(pageOk, hasLeads);
-const split = follow.node('Process each due lead', 'splitOut', 1, 2064, 64, { fieldToSplitOut: 'body.items', options: {} });
-const noLeads = follow.node('No follow-up due', 'noOp', 1, 2064, 240);
-follow.edge(hasLeads, split);
-follow.edge(hasLeads, noLeads, 1);
-const hasAgent = follow.when('Lead has an owner?', "Boolean(($json['body.items'] ?? $json).assigned)", 2288, 64);
-follow.edge(split, hasAgent);
-const triage = follow.node('Leave unassigned lead in triage queue', 'noOp', 1, 2512, 240);
-const dispatch = follow.requestWithRetry(hasAgent, 'Queue reminder in LeadFlow', {
-  operation: 'reminder claim', method: 'POST',
-  path: "'/reminders/' + ( $('Lead has an owner?').item.json['body.items'] ?? $('Lead has an owner?').item.json).id",
-}, 2512, 64);
-follow.edge(hasAgent, triage, 1);
-const dispatchOk = follow.when('Reminder decision saved?', '$json.statusCode === 200', 3424, 64);
-dispatch(dispatchOk);
-follow.edge(dispatchOk, follow.node('Record reminder decisions', 'noOp', 1, 3648, 64));
-follow.edge(dispatchOk, follow.stop('LeadFlow reminder queue request failed', 3648, 240), 1);
+intake.edge(validation, result, 1);
 
 const report = new Workflow(ids.report, 'Daily Sales Intelligence and Reporting');
 report.data.settings.callerPolicy = 'workflowsFromSameOwner';
 report.note('Reporting triggers', '## 1 · Set reporting period\nThe schedule runs at 8 AM local time. LeadFlow determines the previous local calendar day.', -45, -230, 640, 500, 4);
-report.note('Reporting metrics', '## 2 · Retrieve actual sales activity\nRead daily transitions, live pipeline state and cumulative conversion from LeadFlow.', 605, -290, 1170, 500, 5);
-report.note('Reporting delivery', '## 3 · Queue management email\nPreview runs stop after loading KPIs. Delivery runs claim one HTML report per period and recipient.', 1785, -290, 1520, 550, 6);
+report.note('Report data', '## 2 · Resolve the day or load a preview\nDelivery requests the local day from LeadFlow. Preview loads the report metrics.', 605, -290, 1170, 500, 5);
+report.note('Reporting delivery', '## 3 · Queue management email\nDelivery sends the same resolved day on every attempt. LeadFlow stores one report per period and recipient.', 1785, -290, 1520, 550, 6);
 const morning = report.node('Daily at 8 AM', 'scheduleTrigger', 1.2, 0, -88, {
   rule: { interval: [{ field: 'cronExpression', expression: '0 8 * * *' }] },
 });
@@ -202,19 +151,22 @@ const demoReport = report.node('Run from operator request', 'executeWorkflowTrig
 const options = report.map('Read reporting options', `const { day, language, preview } = $json;
 return { json: { day: day ?? null, language: language ?? null, preview: preview === true } };`, 224, 64);
 for (const trigger of [morning, runReport, demoReport]) report.edge(trigger, options);
-const metrics = report.requestWithRetry(options, 'Load sales metrics', {
-  operation: 'metrics request',
-  path: "'/reports/daily' + ($('Read reporting options').first().json.day ? '?day=' + encodeURIComponent($('Read reporting options').first().json.day) : '')",
+const data = report.requestWithRetry(options, 'Load report data', {
+  operation: 'report data request',
+  path: `(() => {
+    const { day, preview } = $('Read reporting options').first().json;
+    return (preview ? '/reports/daily' : '/reports/daily/period') + (day ? '?day=' + encodeURIComponent(day) : '');
+  })()`,
 }, 672, 64);
-const metricsOk = report.when('Sales metrics available?', '$json.statusCode === 200', 1584, 64);
-metrics(metricsOk);
-report.edge(metricsOk, report.stop('LeadFlow sales metrics request failed', 1808, 352), 1);
+const dataOk = report.when('Report data available?', '$json.statusCode === 200', 1584, 64);
+data(dataOk);
+report.edge(dataOk, report.stop('LeadFlow report data request failed', 1808, 352), 1);
 const deliver = report.when('Deliver to management?', "!$('Read reporting options').first().json.preview", 1808, 64);
-report.edge(metricsOk, deliver);
+report.edge(dataOk, deliver);
 report.edge(deliver, report.node('Finish with metrics preview', 'noOp', 1, 2032, 224), 1);
 const queue = report.requestWithRetry(deliver, 'Queue localized management report', {
   operation: 'report claim', method: 'POST', path: "'/reports/daily'",
-  body: "({ day: $('Sales metrics available?').first().json.body.period.day, language: $('Read reporting options').first().json.language })",
+  body: "({ day: $('Report data available?').first().json.body.day, language: $('Read reporting options').first().json.language })",
 }, 2032, 64);
 const queueOk = report.when('Report queue decision saved?', '[200, 202].includes($json.statusCode)', 2944, 64);
 queue(queueOk);
@@ -233,30 +185,23 @@ const notify = errors.node('Send technical alert to Mailpit', 'emailSend', 2.1, 
 errors.edge(failure, notify);
 
 const control = new Workflow(ids.control, 'LeadFlow Operator Controls', true);
-control.note('Operator control instructions', '## Authenticated operator requests\nThe controls discard request headers and pass only the fields needed by each workflow. Business execution history stays on the called workflow.', -48, -220, 780, 495, 4);
-const followHook = control.webhook('Accept follow-up request', 'leadflow/control/follow-up', 0, -40, 'onReceived');
+control.note('Operator control instructions', '## Authenticated operator requests\nThe control passes only the requested report options. Report execution history stays on the reporting workflow.', -48, -220, 780, 495, 4);
 const reportHook = control.webhook('Accept report request', 'leadflow/control/report', 0, 140, 'onReceived');
-const followInput = control.map('Discard follow-up request data', 'return { json: {} };', 224, -40);
 const reportInput = control.map('Allow only report options', `const { day, language, preview } = $json.body ?? {};
 return { json: {
   day: day == null ? null : typeof day === 'string' && /^\\d{4}-\\d{2}-\\d{2}$/.test(day) ? day : 'invalid',
   language: language == null ? null : ['en', 'ar'].includes(language) ? language : 'invalid',
   preview: preview === true,
 } };`, 224, 140);
-for (const [trigger, input, name, id, y] of [
-  [followHook, followInput, 'Start follow-up workflow', ids.followup, -40],
-  [reportHook, reportInput, 'Start reporting workflow', ids.report, 140],
-]) {
-  const execute = control.node(name, 'executeWorkflow', 1.3, 448, y, {
-    source: 'database', workflowId: { __rl: true, mode: 'id', value: id },
-    options: { waitForSubWorkflow: false },
-  });
-  control.edge(trigger, input);
-  control.edge(input, execute);
-}
+const executeReport = control.node('Start reporting workflow', 'executeWorkflow', 1.3, 448, 140, {
+  source: 'database', workflowId: { __rl: true, mode: 'id', value: ids.report },
+  options: { waitForSubWorkflow: false },
+});
+control.edge(reportHook, reportInput);
+control.edge(reportInput, executeReport);
 
 const destination = fileURLToPath(new URL('../workflows/', import.meta.url));
 mkdirSync(destination, { recursive: true });
-for (const [filename, workflow] of Object.entries({ intake, followup: follow, report, errors, control })) {
+for (const [filename, workflow] of Object.entries({ intake, report, errors, control })) {
   writeFileSync(`${destination}/${filename}.json`, `${JSON.stringify(workflow.data, null, 2)}\n`);
 }

@@ -1,17 +1,15 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Copy, Download, FileUp, Webhook } from "lucide-react";
-import { useFormatter, useLocale, useTranslations } from "next-intl";
-import { useRef, useState } from "react";
+import { Download, FileUp } from "lucide-react";
+import { useFormatter, useTranslations } from "next-intl";
+import { useState } from "react";
 import { api, useApi, write } from "@/lib/api";
 import type { Conflict, ImportResult, Outcome } from "@/lib/types";
-import { Badge, Empty, ErrorState, LeadLink, Loading, PageHeader, Stamp, useToast } from "./common";
+import { Badge, Empty, ErrorState, LeadLink, Loading, PageHeader, Stamp } from "./common";
 import { Field } from "./lead-form";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
-import arabicPayload from "../../public/webhook-ar.json";
-import englishPayload from "../../public/webhook-en.json";
 
 const outcomes: Outcome[] = ["created", "duplicate", "conflict", "rejected"];
 
@@ -39,7 +37,7 @@ function ConflictQueue() {
   </section>;
 }
 
-export function Imports() {
+export function Intake() {
   const t = useTranslations();
   const format = useFormatter();
   const cache = useQueryClient();
@@ -53,7 +51,7 @@ export function Imports() {
     onSuccess: () => { void cache.invalidateQueries(); },
   });
   return <>
-    <PageHeader title={t("imports")} description={t("importsText")}
+    <PageHeader title={t("intake")} description={t("intakeText")}
       actions={<Button asChild variant="outline"><a href="/sample-leads.csv" download><Download size={15} />{t("downloadCsv")}</a></Button>} />
     <div className="stack">
       <section className="panel"><form className="form" onSubmit={(event) => {
@@ -82,51 +80,6 @@ export function Imports() {
           </table>
         </div>
       </section>}
-      <ConflictQueue />
-    </div>
-  </>;
-}
-
-export function Webhooks() {
-  const t = useTranslations();
-  const locale = useLocale();
-  const toast = useToast();
-  const example = useRef<HTMLPreElement>(null);
-  const endpoint = "http://127.0.0.1:8000/webhooks/leads";
-  const code = [
-    `POST ${endpoint}`, "Authorization: Bearer <WEBHOOK_TOKEN>", "Content-Type: application/json", "",
-    JSON.stringify(locale === "ar" ? arabicPayload : englishPayload, null, 2),
-  ].join("\n");
-  return <>
-    <PageHeader title={t("webhooks")} description={t("webhooksText")} />
-    <div className="stack">
-      <section className="panel">
-        <header className="section-heading"><h2 className="table-owner"><Webhook size={17} />{t("endpoint")}</h2></header>
-        <div className="panel-body pt-0 stack">
-          <code className="code" dir="ltr">POST {endpoint}</code>
-          <div><h3>{t("webhookAuth")}</h3><p className="muted">{t("webhookAuthText")}</p><p className="muted">{t("defaultTokenText")}</p></div>
-          <div><h3>{t("webhookResult")}</h3><p className="muted">{t("webhookResultText")}</p></div>
-        </div>
-      </section>
-      <section className="panel">
-        <header className="section-heading"><h2>{t("webhookRequest")}</h2>
-          <Button size="small" variant="outline" onClick={async () => {
-            try {
-              await navigator.clipboard.writeText(code);
-              toast(t("copied"));
-            } catch {
-              const selection = window.getSelection();
-              if (!selection || !example.current) return;
-              const range = document.createRange();
-              range.selectNodeContents(example.current);
-              selection.removeAllRanges();
-              selection.addRange(range);
-              toast(t("copySelected"));
-            }
-          }}><Copy size={14} />{t("copy")}</Button>
-        </header>
-        <div className="panel-body pt-0"><pre ref={example} className="code" dir="ltr">{code}</pre></div>
-      </section>
       <ConflictQueue />
     </div>
   </>;

@@ -81,8 +81,8 @@ const keywordList = (value: string) => [...new Set(value.split(/[,،]/).map((par
 const keywordSchema = z.string().refine((value) =>
   keywordList(value).length <= 30 && keywordList(value).every((part) => part.length <= 120), "too_long");
 const rulesSchema = z.object({ sales: keywordSchema, rental: keywordSchema });
-const followUpRules = [
-  ["assignmentRule", "assignmentText"], ["reminderRule", "reminderText"], ["scheduleRule", "scheduleText"],
+const emailRules = [
+  ["assignmentRule", "assignmentText"], ["reminderRule", "reminderText"],
 ] as const;
 
 function SettingsForm({ data }: { data: AutomationSettings }) {
@@ -112,8 +112,8 @@ function SettingsForm({ data }: { data: AutomationSettings }) {
           {save.isError && <ErrorState error={save.error} />}
           <div><Button type="submit" disabled={save.isPending}>{t(save.isPending ? "loading" : "save")}</Button></div>
         </form></section>
-      <section className="panel"><header className="section-heading"><h2>{t("followUpRules")}</h2></header>
-        <div className="panel-body pt-0 rule-list">{followUpRules.map(([title, detail]) => <div key={title} className="rule-row">
+      <section className="panel"><header className="section-heading"><h2>{t("emailRules")}</h2></header>
+        <div className="panel-body pt-0 rule-list">{emailRules.map(([title, detail]) => <div key={title} className="rule-row">
           <div><h3>{t(title)}</h3><p>{t(detail)}</p></div><Badge value="enabled" />
         </div>)}</div></section>
     </div>
@@ -143,7 +143,7 @@ function WorkflowStatus() {
       </Button>}
     </header>
     {data && <div className="panel-body pt-0 stack">
-      <p>{t(data.reminder_owner === "n8n" ? "n8nOwner" : "leadflowOwner")}</p>
+      <p>{t("leadflowOwner")}</p>
       <div className="rule-list">{data.workflows.map(({ key, enabled, recent }) => <div key={key} className="rule-row">
         <div>
           <h3>{t(`${key}.name`)}</h3><p>{t(`${key}.description`)}</p>
