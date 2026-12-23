@@ -5,3 +5,5 @@ ENV PATH="/app/.venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --no-install-project
 COPY . .
+
+CMD ["sh", "-ec", "alembic upgrade head && python -m app.demo bootstrap && exec uvicorn app.api:app --host 0.0.0.0 --port ${PORT:-8000}"]
